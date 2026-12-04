@@ -483,6 +483,7 @@ public class MainJFrame extends JFrame {
                 this.browserUI_,
                 this.jcefAppConfig_
         );
+        this.client_.addRequestHandler(new RenderProcessRecoveryCoordinator());
         this.client_.addDisplayHandler(new CursorHandler());
         this.client_.addKeyboardHandler(new KeyboardHandler());
         this.client_.addFocusHandler(new CefFocusHandlerAdapter() {
