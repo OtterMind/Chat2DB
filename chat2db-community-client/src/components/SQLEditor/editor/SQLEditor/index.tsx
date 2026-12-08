@@ -75,7 +75,7 @@ export interface SQLEditorProps {
   /** Editor value change callback. */
   onChange?: (value: string) => void;
   /** Immediate editor value change callback for lightweight UI state. */
-  onContentChange?: (value: string) => void;
+  onContentChange?: (value: string, isProgrammaticReset?: boolean) => void;
   onFileEncodingChange?: (charset?: string) => Promise<void>;
 
   dbInfo: IBoundInfo;

@@ -270,10 +270,21 @@ export const useSaveEditorData = (props: IProps) => {
     }
   }, []);
 
+  const syncLastSyncConsole = useCallback((value: string) => {
+    lastSyncConsole.current = value;
+  }, []);
+
   const hasUnsavedChanges = useCallback(
     (value: string) => hasUnsavedSavedConsoleChanges(value, hasSavedSqlRecord, lastSyncConsole.current),
     [hasSavedSqlRecord],
   );
 
-  return { saveConsole, saveStatus, hasSavedSqlRecord, hasUnsavedChanges, flushAutoSave: persistAutomaticValue };
+  return {
+    saveConsole,
+    saveStatus,
+    hasSavedSqlRecord,
+    hasUnsavedChanges,
+    flushAutoSave: persistAutomaticValue,
+    syncLastSyncConsole,
+  };
 };

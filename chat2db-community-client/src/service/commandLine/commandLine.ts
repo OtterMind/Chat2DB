@@ -6,7 +6,6 @@ import interceptorsResponse from '@/service/interceptorsResponse';
 import { IErrorLevel, PermissionError } from '@/service/base';
 import { staticMessage } from '@chat2db/ui';
 import { redactForLog } from './redactForLog';
-// The backend reports large-value failures as i18n keys, so the raw toast would show the key itself.
 import { getLargeCellDisplayMessage } from '@/blocks/SearchResult/components/ViewData/largeCellValueMessage';
 
 export interface ICommandLineRequest {

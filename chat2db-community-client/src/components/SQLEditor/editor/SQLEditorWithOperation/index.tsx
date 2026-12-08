@@ -84,6 +84,7 @@ interface ISQLEditorWithOperationProps {
 
   onExecuteSQL: (props: SQLExecutionInvocation) => Promise<any>;
   onChange?: (value: string) => void;
+  onUserContentChange?: (value: string) => void;
 }
 
 export interface ISQLEditorWithOperationRef extends SQLEditorRef, EditorCloseGuardRef {
@@ -137,6 +138,7 @@ const SQLEditorWithOperation = forwardRef<ISQLEditorWithOperationRef, ISQLEditor
     dataSourceState = 'available',
     reloadSQL,
     onChange,
+    onUserContentChange,
   } = props;
   const isReadOnly = !!dbInfo.readOnly;
   const isSupportedRoutineEditor =
@@ -152,9 +154,15 @@ const SQLEditorWithOperation = forwardRef<ISQLEditorWithOperationRef, ISQLEditor
   const [initialSaveName, setInitialSaveName] = useState('');
   const [initialSaveLoading, setInitialSaveLoading] = useState(false);
   const pendingCloseSaveResolveRef = useRef<((saved: boolean) => void) | null>(null);
-  const handleEditorContentChange = useCallback((value: string) => {
-    setHasEditorContent(!!value.trim());
-  }, []);
+  const handleEditorContentChange = useCallback(
+    (value: string, isProgrammaticReset?: boolean) => {
+      setHasEditorContent(!!value.trim());
+      if (!isProgrammaticReset) {
+        onUserContentChange?.(value);
+      }
+    },
+    [onUserContentChange],
+  );
   const [routineExecutionModal, setRoutineExecutionModal] = useState({
     open: false,
     title: '',
@@ -233,10 +241,28 @@ const SQLEditorWithOperation = forwardRef<ISQLEditorWithOperationRef, ISQLEditor
     [dbInfo, dataSourceState],
   );
 
-  const setValue = useCallback((value: string, _type?: EditorSetValueType) => {
-    setHasEditorContent(!!value?.trim());
-    sqlEditorRef.current?.setValue(value, _type);
-  }, []);
+  const { saveConsole, hasSavedSqlRecord, hasUnsavedChanges, flushAutoSave, syncLastSyncConsole } = useSaveEditorData({
+    editorRef: sqlEditorRef,
+    isActive: active,
+    boundInfo: dbInfo,
+    source: 'workspace',
+    // defaultValue:  getValue(),
+    defaultValue: defaultSQL,
+    name: workspaceTabsTitle,
+    onBoundInfoChange: setDBInfo,
+    type,
+  });
+
+  const setValue = useCallback(
+    (value: string, _type?: EditorSetValueType) => {
+      setHasEditorContent(!!value?.trim());
+      if (_type === 'reset') {
+        syncLastSyncConsole(value || '');
+      }
+      sqlEditorRef.current?.setValue(value, _type);
+    },
+    [syncLastSyncConsole],
+  );
 
   const confirmDiscardUnsavedChanges = useCallback(
     () =>
@@ -316,18 +342,6 @@ const SQLEditorWithOperation = forwardRef<ISQLEditorWithOperationRef, ISQLEditor
       lastPositionRef.current = editor?.getPosition() ?? { lineNumber: 1, column: 1 };
     }
   }, [active]);
-
-  const { saveConsole, hasSavedSqlRecord, hasUnsavedChanges, flushAutoSave } = useSaveEditorData({
-    editorRef: sqlEditorRef,
-    isActive: active,
-    boundInfo: dbInfo,
-    source: 'workspace',
-    // defaultValue:  getValue(),
-    defaultValue: defaultSQL,
-    name: workspaceTabsTitle,
-    onBoundInfoChange: setDBInfo,
-    type,
-  });
 
   const { enabled: enableContentDiffHints, sourceId: contentDiffSourceId } = getContentDiffEligibility({
     editorType: type,

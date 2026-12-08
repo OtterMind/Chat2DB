@@ -82,7 +82,7 @@ export type MonacoSQLEditorProps = {
     changeRange?: monaco.IRange | null,
   ) => void;
   /** Immediate editor value change callback for lightweight UI state. */
-  onContentChange?: (value: string) => void;
+  onContentChange?: (value: string, isProgrammaticReset?: boolean) => void;
   /** Cursor change callback. */
   onCursorChange?: (editor: monaco.editor.IStandaloneCodeEditor) => void;
   /** Mouse click callback. */
@@ -139,6 +139,7 @@ const MonacoSQLEditor = forwardRef<MonacoEditorRef, MonacoSQLEditorProps>(
     const contentDiffDecorationCollectionRef = useRef<monaco.editor.IEditorDecorationsCollection | null>(null);
     const baselineTextRef = useRef(defaultValue ?? '');
     const baselineEpochRef = useRef(0);
+    const isResettingValueRef = useRef(false);
     const contentDiffHunksRef = useRef<ContentDiffHunk[]>([]);
     const contentDiffSnapshotRef = useRef<ContentDiffSnapshot | null>(null);
     const activeContentDiffViewRef = useRef<{ hunkId: string; view: ContentDiffInlineView } | null>(null);
@@ -195,10 +196,17 @@ const MonacoSQLEditor = forwardRef<MonacoEditorRef, MonacoSQLEditorProps>(
       getId: () => id,
       getValue: () => editorInstanceRef.current?.getValue() ?? '',
       setValue: (value: string, type: EditorSetValueType = 'end') => {
-        handleSetValue(editorInstanceRef.current!, value, type);
         if (type === 'reset') {
-          resetContentDiffBaseline(value || '');
+          isResettingValueRef.current = true;
+          try {
+            handleSetValue(editorInstanceRef.current!, value, type);
+            resetContentDiffBaseline(value || '');
+          } finally {
+            isResettingValueRef.current = false;
+          }
+          return;
         }
+        handleSetValue(editorInstanceRef.current!, value, type);
       },
       getContentDiffBaseline: () => baselineTextRef.current,
       resetContentDiffBaseline: (value?: string) => {
@@ -719,7 +727,7 @@ const MonacoSQLEditor = forwardRef<MonacoEditorRef, MonacoSQLEditorProps>(
 
       // Handle content changes.
       const didChangeModelContentDisposer = editor.onDidChangeModelContent((event) => {
-        onContentChange?.(editor.getValue());
+        onContentChange?.(editor.getValue(), isResettingValueRef.current || event.isFlush);
 
         const lastChange = event.changes[event.changes.length - 1];
         if (

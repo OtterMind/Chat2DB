@@ -6,7 +6,6 @@ import { staticMessage } from '@chat2db/ui';
 import request, { ResponseError } from 'umi-request';
 import { commandLineRequest, DesktopRequestOptions } from './commandLine/commandLine';
 import interceptorsResponse from '@/service/interceptorsResponse';
-// The backend reports large-value failures as i18n keys, so a raw toast would show the key to the user.
 import { getLargeCellDisplayMessage } from '@/blocks/SearchResult/components/ViewData/largeCellValueMessage';
 
 export type IErrorLevel = 'toast' | 'notification' | 'prompt' | 'critical' | false;

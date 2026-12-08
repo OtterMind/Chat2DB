@@ -238,6 +238,8 @@ const SQLExecute = forwardRef((props: IProps, ref: ForwardedRef<SQLExecuteRef>) 
   const [resultBatchKey, setResultBatchKey] = useState(0);
   const [forceOutputTab, setForceOutputTab] = useState(false);
   const requestGenerationRef = useRef(0);
+  const initialDDLRef = useRef(initDDL || '');
+  const hasUserEditedBeforeRestoreRef = useRef(false);
   const restoreDataSourceRuntimeAvailability = useTreeStore((state) => state.restoreDataSourceRuntimeAvailability);
   const { activeConsoleId, setEditorToList, deleteEditor, updateWorkspaceTabBoundInfo } = useWorkspaceStore(
     (state) => ({
@@ -777,11 +779,25 @@ const SQLExecute = forwardRef((props: IProps, ref: ForwardedRef<SQLExecuteRef>) 
     _boundInfo.fileRelativePath,
   ]);
 
+  const handleEditorUserContentChange = useCallback(() => {
+    hasUserEditedBeforeRestoreRef.current = true;
+  }, []);
+
   useEffect(() => {
     const requestGeneration = beginLatestRequest(requestGenerationRef);
     if (loadSQL) {
+      hasUserEditedBeforeRestoreRef.current = false;
       loadSQL().then((sql) => {
         if (!isLatestRequest(requestGenerationRef, requestGeneration)) return;
+        const currentValue = sqlEditorRef.current?.getValue();
+        const hasPendingUserEdits =
+          hasUserEditedBeforeRestoreRef.current ||
+          (type === WorkspaceTabType.CONSOLE &&
+            currentValue !== undefined &&
+            currentValue !== initialDDLRef.current);
+        if (hasPendingUserEdits) {
+          return;
+        }
         sqlEditorRef.current?.setValue(sql, 'reset');
         updateWorkspaceTabBoundInfo({
           ...boundInfoRef.current,
@@ -1103,6 +1119,7 @@ const SQLExecute = forwardRef((props: IProps, ref: ForwardedRef<SQLExecuteRef>) 
           sqlActionEnabled={sqlActionEnabled}
           dataSourceState={dataSourceState}
           onChange={onEditorChange}
+          onUserContentChange={handleEditorUserContentChange}
         />
       </div>
       <SplitPaneUnpack onUnfold={handleUnfold} onPackUp={handlePackUp} className={styles.boxRightResult}>
