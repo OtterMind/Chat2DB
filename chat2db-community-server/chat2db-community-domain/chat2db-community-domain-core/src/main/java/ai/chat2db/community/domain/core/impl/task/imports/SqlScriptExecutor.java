@@ -13,7 +13,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
-/** SQL-script reporting is deliberately independent of data-file import event throttling. */
 public final class SqlScriptExecutor implements DefaultSQLExecutor.JdbcBatchObserver {
     private final TaskExecutionContext context;
     private final long startedAt = System.nanoTime();
@@ -63,7 +62,6 @@ public final class SqlScriptExecutor implements DefaultSQLExecutor.JdbcBatchObse
         try {
             var response = DefaultSQLExecutor.getInstance().execute(Chat2DBContext.getConnection(), sql,
                     context, context::checkCancelled);
-            // A result set has no affected rows. Missing DML counts remain unknown.
             count = response.getUpdateCount();
             if (count == null && response.getHeaderList() != null) count = 0;
         } catch (TaskCancelledException | TaskExecutionException e) {

@@ -16,6 +16,8 @@ import ai.chat2db.community.domain.api.model.task.TaskStatusPatch;
 import ai.chat2db.community.domain.api.model.task.TaskTargetSnapshot;
 import ai.chat2db.community.domain.api.service.task.TaskStorage;
 import ai.chat2db.community.domain.core.impl.task.imports.ImportCheckpoint;
+import ai.chat2db.community.domain.core.impl.task.imports.ImportErrorRecorder;
+import ai.chat2db.community.domain.core.impl.task.imports.ImportSqlExecutor;
 import ai.chat2db.community.domain.core.impl.task.imports.excel.CSVImporter;
 import ai.chat2db.community.domain.core.impl.task.imports.json.JSONImporter;
 import ai.chat2db.spi.DefaultMetaService;
@@ -43,14 +45,6 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/**
- * The rejected-rows file of both failure policies against a real JDBC target.
- *
- * <p>{@code ABORT} lists the whole rejected batch, because a parameterized batch reports one failure
- * for the batch. {@code SKIP_ERROR_ROWS} retries the batch row by row and lists only the rows that
- * really fail - which is only correct while the failed batch is rolled back as a whole, so the good
- * rows of that batch are stored exactly once.
- */
 class ImportFailurePolicyTest {
 
     private static final String DB_TYPE = "IMPORT_FAILURE_POLICY_TEST";
@@ -113,7 +107,6 @@ class ImportFailurePolicyTest {
         List<String> lines = readErrorRows(errorDraft);
         assertEquals("rowNumber,reason,content", lines.get(0));
         assertEquals(2, lines.size() - 1, lines.toString());
-        // File row numbers, not batch indexes: the header is row 1, so the two data rows are 2 and 3.
         assertTrue(lines.get(1).startsWith("2,"), lines.get(1));
         assertTrue(lines.get(1).contains("1|ok"), lines.get(1));
         assertTrue(lines.get(2).startsWith("3,"), lines.get(2));
@@ -139,7 +132,6 @@ class ImportFailurePolicyTest {
         assertTrue(lines.get(1).startsWith("3,"), lines.get(1));
         assertTrue(lines.get(1).contains("this-value-is-too-long"), lines.get(1));
         assertTrue(storage.events.stream().anyMatch(event -> "IMPORT_ROWS_SKIPPED".equals(event.getCode())));
-        // The checkpoint counts source rows, so the rejected row does not hold the position back.
         assertEquals(3L, ImportCheckpoint.fromJson(storage.lastCheckpoint).processedRows());
     }
 
@@ -245,9 +237,47 @@ class ImportFailurePolicyTest {
         assertTrue(connection.getAutoCommit(), "the batch transaction must be restored");
     }
 
+    @Test
+    void retryRejectedRowsCountsActualInsertedRowsUnderInsertIgnore() throws Exception {
+        try (java.sql.Connection mysqlMode = DriverManager.getConnection("jdbc:h2:mem:import_retry_ignore;MODE=MySQL");
+             Statement statement = mysqlMode.createStatement()) {
+            statement.execute("CREATE TABLE TARGET_ROWS (ID INT PRIMARY KEY, NAME VARCHAR(10))");
+            statement.execute("INSERT INTO TARGET_ROWS (ID, NAME) VALUES (1, 'existing')");
+            ConnectInfo connectInfo = new ConnectInfo();
+            connectInfo.setDbType(DB_TYPE);
+            connectInfo.setDriverConfig(new DriverConfig());
+            connectInfo.setConnection(mysqlMode);
+            Chat2DBContext.putContext(connectInfo);
+
+            ImportTaskSpec spec = csvSpec(writeCsv("ROW_ID,ROW_NAME\n1,dup\n2,valid\n"));
+            spec.setFailurePolicy("SKIP_ERROR_ROWS");
+            TaskExecutionContextImpl context = contextFor(spec);
+            int stored;
+            try (ImportErrorRecorder errors = new ImportErrorRecorder(context, spec)) {
+                ImportSqlExecutor executor = new ImportSqlExecutor(context, errors);
+                stored = executor.executeParameterizedBatch(
+                        "INSERT IGNORE INTO TARGET_ROWS (ID, NAME) VALUES (?, ?)",
+                        List.of(2L, 3L, 4L),
+                        List.of(
+                                List.of(1, "dup"),
+                                List.of(2, "this-value-is-too-long"),
+                                List.of(3, "ok")),
+                        null);
+            }
+
+            assertEquals(1, stored, "ignored duplicate must not be counted as stored during row retry");
+            try (ResultSet rows = statement.executeQuery("SELECT ID FROM TARGET_ROWS ORDER BY ID")) {
+                List<Integer> ids = new ArrayList<>();
+                while (rows.next()) {
+                    ids.add(rows.getInt(1));
+                }
+                assertEquals(List.of(1, 3), ids);
+            }
+        }
+    }
+
     private List<String> readErrorRows(ArtifactDraft draft) throws Exception {
         List<String> lines = Files.readAllLines(draft.getTemporaryFile().toPath(), StandardCharsets.UTF_8);
-        // The CSV writer may prefix a byte order mark for spreadsheet compatibility.
         if (!lines.isEmpty() && lines.get(0).startsWith("\uFEFF")) {
             lines.set(0, lines.get(0).substring(1));
         }

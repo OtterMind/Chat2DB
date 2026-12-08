@@ -62,14 +62,8 @@ public class FileTaskStorage implements TaskStorage {
 
     private final TaskSnapshotStorage snapshots;
 
-    // Only one sequence number per task is cached; event bodies remain on disk and are paged on demand.
     private final Map<Long, Long> lastEventSequences = new ConcurrentHashMap<>();
 
-    /**
-     * Guards the per-task event files only, so that polling {@code /api/tasks/events} never waits for
-     * task snapshot writes (and vice versa). Appends are not fsynced per event; the events file of a
-     * task is flushed once when the task reaches a terminal status.
-     */
     private final ReentrantReadWriteLock eventFileLock = new ReentrantReadWriteLock();
 
     public FileTaskStorage() {
@@ -139,7 +133,6 @@ public class FileTaskStorage implements TaskStorage {
                 }
                 page.add(copy(task));
             }
-            // A cursor page has no meaningful total; hasNextPage falls back to "full page".
             return PageResponse.of(List.copyOf(page), 0L, 1, pageSize);
         }
         long offset = (long) (pageNo - 1) * pageSize;
@@ -167,8 +160,6 @@ public class FileTaskStorage implements TaskStorage {
             return false;
         }
         if (TaskStatus.isTerminal(targetStatus)) {
-            // Durability is required once per task, not once per event: the fsync happens after the
-            // transition is committed and outside the snapshot monitor, so it cannot stall readers.
             forceEventFile(taskId);
         }
         return true;
@@ -193,10 +184,6 @@ public class FileTaskStorage implements TaskStorage {
         return true;
     }
 
-    /**
-     * Flushes the task event file once, after the task reached a terminal status. Failure to flush is
-     * not fatal: the events are already written and readable, only their crash durability is weaker.
-     */
     void forceEventFile(Long taskId) {
         File file = eventsFile(taskId);
         if (!file.isFile()) {
@@ -229,8 +216,6 @@ public class FileTaskStorage implements TaskStorage {
         updated.setProgress(requested);
         updated.setStage(progress.getStage());
         updated.setProgressMessage(progress.getMessage());
-        // Stage-only updates leave the counters null; keep the last structured values instead of
-        // wiping the row count when an import moves into its finalizing stage.
         if (progress.getProcessedRows() != null) {
             updated.setProcessedRows(progress.getProcessedRows());
         }
@@ -248,16 +233,6 @@ public class FileTaskStorage implements TaskStorage {
         return true;
     }
 
-    /**
-     * Writes the resume checkpoint through the regular atomic snapshot path. It deliberately does not
-     * produce a task event: a checkpoint is overwritten many times during one import, and the snapshot
-     * itself is already crash safe (temporary file plus atomic rename).
-     *
-     * <p>A terminal task is accepted on purpose: cancellation persists CANCELLED before the import
-     * stops, and the batches that are still in flight keep committing afterwards. Their final
-     * contiguous position can only be written once the workers have drained, which happens after the
-     * task already reached its terminal status.
-     */
     @Override
     public synchronized boolean saveCheckpoint(Long taskId, String checkpointJson) {
         if (taskId == null || checkpointJson == null) {
@@ -274,11 +249,6 @@ public class FileTaskStorage implements TaskStorage {
         return true;
     }
 
-    /**
-     * Attaches the error artifact (its published absolute path) to any existing task. Terminal tasks
-     * are accepted on purpose: a failed or cancelled import keeps its error file, and the transition
-     * to the terminal status may race with the artifact registration.
-     */
     @Override
     public synchronized boolean attachErrorArtifact(Long taskId, String errorArtifactId) {
         if (taskId == null || StringUtils.isBlank(errorArtifactId)) {
@@ -471,8 +441,6 @@ public class FileTaskStorage implements TaskStorage {
         Path eventFile = eventsFile(taskId).toPath();
         Path stagedEventFile = stagedEventsFile(taskId);
         boolean eventStaged = false;
-        // Staging the event file makes it invisible to readers for a moment; the event write lock
-        // keeps a concurrent /api/tasks/events poll from opening the file mid-move.
         eventFileLock.writeLock().lock();
         try {
             try {
@@ -569,8 +537,6 @@ public class FileTaskStorage implements TaskStorage {
         eventFileLock.writeLock().lock();
         try {
             Files.createDirectories(file.toAbsolutePath().getParent());
-            // The bytes reach the page cache before the close returns, so any reader that opens the
-            // file afterwards sees this event; the fsync is deferred to the task's terminal status.
             try (FileChannel channel = FileChannel.open(file, StandardOpenOption.CREATE,
                     StandardOpenOption.WRITE, StandardOpenOption.APPEND)) {
                 ByteBuffer buffer = ByteBuffer.wrap(bytes);
@@ -657,10 +623,6 @@ public class FileTaskStorage implements TaskStorage {
         }
     }
 
-    /**
-     * Truncates a torn trailing event. Takes the event write lock itself, so it must not be called by
-     * a reader that already holds the read lock.
-     */
     private void repairIncompleteTrailingEvent(File file, Long taskId) {
         if (!file.isFile()) {
             return;

@@ -49,24 +49,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-/**
- * "After" measurement for the import path: drives the real {@link CSVImporter} in STANDARD mode over
- * a 100000 row CSV file and records wall time, rows/s, peak heap and the server side counter deltas.
- *
- * <p>The connection is opened the way production opens it, through
- * {@link JdbcUrlRewriter#withBatchRewrite(String)}, so the driver is allowed to merge a batch of
- * INSERT statements into one multi row statement. Without that parameter a JDBC batch is still sent
- * as one statement per row, which is what the P0 baseline shows.
- *
- * <p>Run it with:
- *
- * <pre>
- * mvn -B -f chat2db-community-server/pom.xml -pl :chat2db-community-domain-core -am \
- *   -Dmaven.test.skip=false -DskipTests=false \
- *   -Dtest=ImportExportCsvImporterBenchmarkTest -Dsurefire.failIfNoSpecifiedTests=false \
- *   -Dmaven.test.failure.ignore=false -Dbench.rows=100000 test
- * </pre>
- */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class ImportExportCsvImporterBenchmarkTest {
 
@@ -166,12 +148,10 @@ class ImportExportCsvImporterBenchmarkTest {
                 try (Statement statement = connection.createStatement()) {
                     statement.execute("DROP TABLE IF EXISTS " + TABLE);
                 } catch (SQLException ignored) {
-                    // best effort cleanup of this run's own table
                 }
                 connection.close();
             }
         } catch (RuntimeException ignored) {
-            // cleanup must never mask the measurement
         }
     }
 
@@ -244,8 +224,6 @@ class ImportExportCsvImporterBenchmarkTest {
         md.append("- raw Questions delta (includes the trailing SHOW SESSION STATUS): ").append(roundTrips).append('\n');
         return md.toString();
     }
-
-    // ---------------------------------------------------------------- harness
 
     private void registerChat2DBContext() {
         DBConfig config = new DBConfig();
@@ -330,7 +308,6 @@ class ImportExportCsvImporterBenchmarkTest {
                 try {
                     status.put(name, Long.parseLong(rs.getString(2)));
                 } catch (NumberFormatException ignored) {
-                    // not numeric, not needed
                 }
             }
         }
@@ -354,7 +331,6 @@ class ImportExportCsvImporterBenchmarkTest {
                 .replaceAll("[?&]$", "");
     }
 
-    /** RFC4180 escaping so JSON columns containing commas or quotes survive the CSV reader. */
     private static String csvField(String value) {
         if (value.indexOf(',') >= 0 || value.indexOf('"') >= 0 || value.indexOf('\n') >= 0) {
             return '"' + value.replace("\"", "\"\"") + '"';
@@ -418,7 +394,6 @@ class ImportExportCsvImporterBenchmarkTest {
             try {
                 fetchSizes.add(statement.getFetchSize());
             } catch (SQLException ignored) {
-                // ignore
             }
         }
 
@@ -501,7 +476,6 @@ class ImportExportCsvImporterBenchmarkTest {
                 try {
                     pool.resetPeakUsage();
                 } catch (UnsupportedOperationException ignored) {
-                    // ignore
                 }
             }
             running = true;
@@ -543,7 +517,6 @@ class ImportExportCsvImporterBenchmarkTest {
                     try {
                         peak = Math.max(peak, pool.getPeakUsage().getUsed());
                     } catch (UnsupportedOperationException ignored) {
-                        // ignore
                     }
                 }
             }

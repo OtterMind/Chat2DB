@@ -33,7 +33,6 @@ const taskListRequestCoordinator = createTaskListRequestCoordinator();
 interface ImportExportState {
   runSqlBoundInfo: IDatabaseBaseInfo | null;
   importExportDataBoundInfo: ImportExportDataBoundInfo | null;
-  /** Wizard prefill produced by "new from this configuration"; null for a regular import/export. */
   importExportPrefill: RestoredTaskSpec | null;
   taskList: ImportExportTaskDetails[];
   taskListPageNo: number;
@@ -76,7 +75,6 @@ const initialState: ImportExportState = {
 export interface ImportExportAction {
   setRunSqlBoundInfo: (data: ImportExportState['runSqlBoundInfo']) => void;
   setImportExportDataBoundInfo: (data: ImportExportState['importExportDataBoundInfo']) => void;
-  /** Restores a historical task's saved configuration into the wizard; see `parseTaskSpecForWizard`. */
   reuseTaskConfiguration: (task: ImportExportTaskDetails) => RestoreTaskSpecResult;
   getTaskList: () => Promise<void>;
   loadMoreTasks: () => Promise<void>;
@@ -89,7 +87,6 @@ export interface ImportExportAction {
 
 export type ImportExportStore = ImportExportState & ImportExportAction;
 
-// Cancelling is idempotent on the backend, but a double click must still send a single request.
 const inFlightCancelRequests = new Map<number, Promise<boolean>>();
 
 const applyCancelledTask = (state: ImportExportStore, taskId: number, cancelledAt: number) => {
@@ -100,7 +97,6 @@ const applyCancelledTask = (state: ImportExportStore, taskId: number, cancelledA
     taskList,
     activeTaskIds,
     activeTaskCount: activeTaskIds.length,
-    // The user cancelled this task on purpose, so its terminal status must not raise a completion notification.
     taskStatusById: { ...state.taskStatusById, [String(taskId)]: ImportExportTaskStatus.CANCELLED },
     unreadCompletedTaskIds,
     unreadCompletedTaskCount: unreadCompletedTaskIds.length,
@@ -129,14 +125,12 @@ export const createImportExportAction: StateCreator<
   setImportExportDataBoundInfo: (_importExportDataBoundInfo) => {
     set({
       importExportDataBoundInfo: _importExportDataBoundInfo,
-      // A prefill belongs to the wizard session a task opened; a regular open or a close drops it.
       importExportPrefill: null,
     });
   },
   reuseTaskConfiguration: (task) => {
     const result = parseTaskSpecForWizard(task);
     if (result.ok) {
-      // Opening the wizard and carrying the prefill are one update: the modal reads both.
       set({
         importExportDataBoundInfo: result.restore.boundInfo,
         importExportPrefill: result.restore,
@@ -153,8 +147,6 @@ export const createImportExportAction: StateCreator<
       clearTimeout(getTaskListTimer);
       set({ getTaskListTimer: null });
     }
-    // Only the first round of a polling session scans by status; later rounds reuse the tracked
-    // active task ids and refresh them from the recent page or by id.
     const activeTasksRequest = shouldScanActiveTasks(previousActiveTaskIds)
       ? Promise.all([
           listAllTasksByStatus(importExportServices.getTaskList, ImportExportTaskStatus.PENDING),
@@ -222,8 +214,6 @@ export const createImportExportAction: StateCreator<
     if (!taskListHasNextPage || taskListLoadingMore || taskList.length === 0) {
       return Promise.resolve();
     }
-    // Cursor by the oldest loaded id, not an offset: a new task inserted while the user scrolls
-    // cannot shift the window and repeat or skip rows.
     const beforeId = Math.min(...taskList.map((task) => task.id));
     const nextPageNo = taskListPageNo + 1;
     const loadMoreRequest = taskListRequestCoordinator.beginLoadMoreRequest();
@@ -284,9 +274,6 @@ export const createImportExportAction: StateCreator<
         if (cancelled) {
           set((state) => applyCancelledTask(state, taskId, Date.now()));
         }
-        // Re-read this row without restarting the scheduled poll, so cancelling keeps the 1s cadence.
-        // A terminal task answers false and is only refreshed; a failed refresh stays silent because the
-        // scheduled poll retries and must not turn a settled cancellation into an error.
         return importExportServices
           .getTaskDetails({ taskId })
           .then((task) => {

@@ -8,9 +8,6 @@ import java.nio.charset.StandardCharsets;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
-/**
- * Parsing and validation of the CSV output options of an export task.
- */
 class ExportCsvOptionsTest {
 
     @Test
@@ -34,7 +31,6 @@ class ExportCsvOptionsTest {
         assertEquals("GBK", options.charset().name());
         assertEquals("GBK", options.toMap().get("encoding"));
         assertEquals(";", options.toMap().get("delimiter"));
-        // A blank delimiter keeps the comma and a tab is accepted as a single character.
         assertEquals(",", ExportCsvOptions.of(null, "").getDelimiter());
         assertEquals('\t', ExportCsvOptions.of("UTF-8", "\t").delimiterChar());
     }

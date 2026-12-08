@@ -112,9 +112,6 @@ class TaskDownloadWebConverterTest {
 
     @Test
     void multipleRangesUseTheFrameworkMultipartResponse() throws Exception {
-        // The desktop and web download clients only send a single range; Spring MVC additionally
-        // answers multi range requests correctly, which is asserted here so a framework change is
-        // noticed instead of silently breaking the endpoint.
         mockMvc.perform(get("/api/tasks/artifact").param("taskId", String.valueOf(TASK_ID))
                         .header(HttpHeaders.RANGE, "bytes=0-9,20-29"))
                 .andExpect(status().isPartialContent())

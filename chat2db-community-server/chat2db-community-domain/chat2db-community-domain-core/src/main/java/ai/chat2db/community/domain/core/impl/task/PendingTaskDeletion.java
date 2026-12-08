@@ -18,18 +18,20 @@ class PendingTaskDeletion {
     private Long taskId;
     private String originalPath;
     private String stagedPath;
-    /** Rejected-rows file of an import task, removed together with the primary artifact. */
     private String errorArtifactPath;
     private String stagedErrorArtifactPath;
-    /** Staged import upload of the task, so deleting the task also frees the source file. */
     private String importFileId;
     private int attempts;
     private String lastError;
 
     static PendingTaskDeletion create(Task task) {
+        return create(task, true);
+    }
+
+    static PendingTaskDeletion create(Task task, boolean deletePrimaryArtifact) {
         PendingTaskDeletion deletion = new PendingTaskDeletion();
         deletion.taskId = task.getId();
-        if (StringUtils.isNotBlank(task.getArtifactId())) {
+        if (deletePrimaryArtifact && StringUtils.isNotBlank(task.getArtifactId())) {
             Path original = Path.of(task.getArtifactId()).toAbsolutePath().normalize();
             deletion.originalPath = original.toString();
             deletion.stagedPath = stagedPath(original);
@@ -48,8 +50,7 @@ class PendingTaskDeletion {
                 + ".task-delete-" + UUID.randomUUID()).toString();
     }
 
-    /** The staged upload the task imports; null for exports and for tasks without a stored spec. */
-    private static String importFileId(Task task) {
+    static String importFileId(Task task) {
         if (StringUtils.isBlank(task.getSpecJson())) {
             return null;
         }
@@ -57,7 +58,6 @@ class PendingTaskDeletion {
             ImportTaskSpec spec = JSON.parseObject(task.getSpecJson(), ImportTaskSpec.class);
             return spec == null ? null : spec.getImportFileId();
         } catch (RuntimeException ignored) {
-            // A spec that cannot be read only means the staged file expires on its own.
             return null;
         }
     }

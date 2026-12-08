@@ -40,8 +40,6 @@ public class JSONImporter extends BaseImporter {
             builder.acceptHead(header);
             ImportProgressReporter progressReporter = new ImportProgressReporter(context, null,
                     ImportResumability.resumeOffset(spec));
-            // Counts every source record, including the ones the failure policy rejects, so the
-            // resumable position never lags behind an already-stored row.
             AtomicLong consumedRows = new AtomicLong();
             List<List<Object>> batch = new ArrayList<>(BATCH_SIZE);
             List<Long> rowNumbers = new ArrayList<>(BATCH_SIZE);
@@ -71,16 +69,11 @@ public class JSONImporter extends BaseImporter {
             executeBatch(executor, builder, batch, rowNumbers, consumedRows, progressReporter, checkpoints);
             checkpoints.flush();
         } catch (RuntimeException | Error failure) {
-            // Keep the position of the last committed batch even when this run fails.
             checkpoints.flush();
             throw failure;
         }
     }
 
-    /**
-     * Executes the buffered rows and moves the resumable position past the whole batch. The
-     * position counts source records, so it also covers rows the failure policy had to reject.
-     */
     private void executeBatch(ImportSqlExecutor executor, ImportRowSqlBuilder builder,
             List<List<Object>> batch, List<Long> rowNumbers, AtomicLong consumedRows,
             ImportProgressReporter progressReporter, ImportCheckpointWriter checkpoints) {

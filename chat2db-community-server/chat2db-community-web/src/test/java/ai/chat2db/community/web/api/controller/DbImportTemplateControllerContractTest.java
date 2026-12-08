@@ -41,7 +41,6 @@ class DbImportTemplateControllerContractTest {
         assertTrue(AnnotatedElementUtils.hasAnnotation(list, GetMapping.class));
         assertTrue(AnnotatedElementUtils.hasAnnotation(save, PostMapping.class));
         assertTrue(AnnotatedElementUtils.hasAnnotation(delete, DeleteMapping.class));
-        // The only scope a template endpoint takes is the optional file type.
         assertEquals(Set.of(String.class), parameterTypes(list));
         assertEquals(Set.of(DbImportTemplateSaveRequest.class), parameterTypes(save));
         assertEquals(Set.of(DbImportTemplateDeleteRequest.class), parameterTypes(delete));

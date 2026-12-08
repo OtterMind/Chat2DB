@@ -10,6 +10,7 @@ import ai.chat2db.community.tools.wrapper.result.ActionResult;
 import ai.chat2db.community.tools.wrapper.result.DataResult;
 import ai.chat2db.community.tools.wrapper.result.web.WebPageResult;
 import ai.chat2db.community.web.api.aspect.connection.ConnectionInfoAspect;
+import ai.chat2db.community.web.api.config.console.DesktopBridgeRequestContext;
 import ai.chat2db.community.web.api.converter.task.TaskDownloadWebConverter;
 import ai.chat2db.community.web.api.converter.task.TaskWebConverter;
 import ai.chat2db.community.web.api.model.request.task.TaskEventQueryRequest;
@@ -18,6 +19,7 @@ import ai.chat2db.community.web.api.model.request.task.TaskIdRequest;
 import ai.chat2db.community.web.api.model.request.task.TaskImportRequest;
 import ai.chat2db.community.web.api.model.response.task.TaskSubmitResponse;
 import jakarta.validation.Valid;
+import org.apache.commons.lang3.StringUtils;
 import org.springframework.core.io.Resource;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -59,6 +61,9 @@ public class TaskController {
 
     @PostMapping("/import")
     public DataResult<TaskSubmitResponse> submitImport(@Valid @RequestBody TaskImportRequest request) {
+        if (StringUtils.isBlank(request.getFileId())) {
+            DesktopBridgeRequestContext.requireActive();
+        }
         Long taskId = importTaskSubmissionService.submit(
                 taskWebConverter.importRequest2spec(request), request.getFileId());
         return DataResult.of(new TaskSubmitResponse(taskId));

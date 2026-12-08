@@ -28,7 +28,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class FileImportStagingStoreTest {
 
-    /** A pid no process can hold on the platforms this product ships on. */
     private static final long DEAD_PID = 999999L;
 
     @TempDir
@@ -171,7 +170,6 @@ class FileImportStagingStoreTest {
                 () -> assertEquals(Instant.ofEpochMilli(1791600123456L), store.list().get(0).claimedAt()));
     }
 
-    /** The process that started this test: it is running and it is not this JVM. */
     private long runningForeignPid() {
         return ProcessHandle.current().parent()
                 .filter(ProcessHandle::isAlive)

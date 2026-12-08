@@ -47,14 +47,6 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/**
- * End to end resume against a real JDBC target: a cancelled import keeps a readable checkpoint, and
- * continuing from it stores exactly the rows a single uninterrupted run would have stored.
- *
- * <p>The interruption happens between batches, which is the deterministic case: the running import
- * notices the cancellation at the next batch boundary. A cancellation in the middle of a batch can
- * leave driver-applied rows from that one batch uncounted, which the checkpoint cannot observe.
- */
 class ImportResumePipelineTest {
 
     private static final String DB_TYPE = "IMPORT_RESUME_PIPELINE_TEST";
@@ -117,7 +109,6 @@ class ImportResumePipelineTest {
 
         execute("DELETE FROM TARGET_ROWS");
 
-        // 1) An import that is cancelled after its first committed batch.
         ImportTaskSpec interrupted = csvSpec(csv);
         Long interruptedTaskId = createRunningTask(interrupted);
         StoppingContext stopping = new StoppingContext(
@@ -132,7 +123,6 @@ class ImportResumePipelineTest {
         assertNotNull(checkpointJson, "a cancelled task must still carry its checkpoint");
         assertEquals(1000L, ImportCheckpoint.fromJson(checkpointJson).processedRows());
 
-        // 2) Resume reads the stored spec and checkpoint exactly like TaskService#resumeImport.
         String specJson = TaskServiceImpl.specJson(interrupted);
         ImportTaskSpec resumed = TaskServiceImpl.resumedSpec(specJson, checkpointJson);
         assertEquals(1000L, resumed.getResumeFromRow());
@@ -237,11 +227,6 @@ class ImportResumePipelineTest {
         return TaskEvent.builder().level("INFO").code(code).message(code).build();
     }
 
-    /**
-     * Cancels the run after {@code batchesBeforeStop} committed batches, persisting the terminal
-     * status first - exactly the order {@code LocalTaskManager#cancelTask} uses, which is what makes
-     * the per-batch checkpoint the only durable position a cancelled import can have.
-     */
     private static final class StoppingContext implements TaskExecutionContext {
 
         private final TaskExecutionContextImpl delegate;
@@ -298,7 +283,6 @@ class ImportResumePipelineTest {
             delegate.logError(code, message, details);
         }
 
-        /** The cancelled token of the stopping context, not the delegate's unlimited one. */
         @Override
         public void checkCancelled() {
             if (runningTask.cancellationToken().isCancelled() || Thread.currentThread().isInterrupted()) {
@@ -336,7 +320,6 @@ class ImportResumePipelineTest {
         }
     }
 
-    /** Storage double with the checkpoint rules of the file storage: terminal tasks are rejected. */
     private static final class InMemoryTaskStorage implements TaskStorage {
 
         private final AtomicLong ids = new AtomicLong();
@@ -420,7 +403,6 @@ class ImportResumePipelineTest {
             if (task == null || checkpointJson == null) {
                 return false;
             }
-            // Terminal tasks are accepted: cancellation persists the status before the workers drain.
             checkpoints.put(taskId, checkpointJson);
             return true;
         }

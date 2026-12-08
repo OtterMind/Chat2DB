@@ -1,11 +1,6 @@
 import { ACTIVE_TASK_STATUSES, ImportExportTaskStatus } from '@/constants/importExport';
 import { ACTIVE_TASK_POLL_INTERVAL, FAILED_TASK_POLL_INTERVAL } from '@/store/importExport/taskCenterUtils';
 
-/**
- * Delay before the next task event poll, or null when polling can stop.
- * A full event page means there is more to fetch, but it must wait for the normal interval:
- * busy-polling with a zero delay floods the backend while the task is still writing events.
- */
 export const getTaskEventPollDelay = (
   status: ImportExportTaskStatus,
   eventsLoaded: boolean,

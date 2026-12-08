@@ -23,7 +23,6 @@ export interface TaskAttemptGroup {
   resumeCount: number;
 }
 
-/** Keep each run's immutable logs; only the task-center presentation groups continuations. */
 export const groupTaskAttempts = (tasks: Task[]): TaskAttemptGroup[] => {
   const byId = new Map(tasks.map(task => [task.id, task]));
   const specs = new Map(tasks.map(task => [task.id, specOf(task)]));
@@ -34,8 +33,6 @@ export const groupTaskAttempts = (tasks: Task[]): TaskAttemptGroup[] => {
       parent.set(task.id, spec.resumeRootTaskId);
       return;
     }
-    // Old runs have no lineage. Link only one unambiguous predecessor with the exact source,
-    // target, checkpoint and generated continuation name; never merge independent repeated imports.
     if (!task.name.endsWith(' (resumed)') || typeof spec.resumeFromRow !== 'number' || !spec.sourceFile) return;
     const candidates = tasks.filter(candidate => {
       if (candidate.id >= task.id || candidate.type !== task.type || !canResumeTask(candidate)) return false;
@@ -79,7 +76,6 @@ export const groupTaskAttempts = (tasks: Task[]): TaskAttemptGroup[] => {
     .map(group => ({ ...group, attempts: group.attempts.sort((a, b) => b.id - a.id) }));
 };
 
-/** Opening an old log must not offer another continuation after a newer run already exists. */
 export const isLatestTaskAttempt = (task: Task, tasks: Task[]): boolean => {
   const all = tasks.some(item => item.id === task.id) ? tasks : [...tasks, task];
   const group = groupTaskAttempts(all).find(item => item.attempts.some(attempt => attempt.id === task.id));

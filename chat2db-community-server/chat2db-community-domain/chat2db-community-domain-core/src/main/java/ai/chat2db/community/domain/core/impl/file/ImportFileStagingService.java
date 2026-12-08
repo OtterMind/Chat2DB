@@ -25,32 +25,16 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-/**
- * Owns server-side import uploads between the HTTP request and asynchronous task execution.
- *
- * The service owns the policy: which uploads are accepted, how long an unclaimed upload may stay, how
- * long a claim protects it, how much disk the staging directory may use, and which upload to drop when
- * it uses more. Where an upload is written, how it is named, and how a claim is kept belongs to
- * {@link IImportFileStagingStore}.
- *
- * The stale uploads are dropped when the application starts and then once an hour, not only on the
- * next import: a staging directory nobody uses any more still empties itself. A claim is read from the
- * store, so it survives a restart and a claim of a process that is gone no longer hides an upload from
- * the lifetime that applies to it.
- */
 @Component
 @Slf4j
 public class ImportFileStagingService implements IImportFileStagingService {
 
-    /** An upload nobody claimed is dropped once it is this old. */
     static final Duration MAX_AGE = Duration.ofHours(24);
 
-    /** An upload a task claimed is protected for this long, whatever happened to that task. */
     static final Duration CLAIMED_MAX_AGE = Duration.ofDays(7);
 
     static final long MAX_SIZE_BYTES = 50L * 1024 * 1024;
 
-    /** The shipped staging budget, {@code chat2db.import.staging.max-total-bytes} overrides it. */
     static final long DEFAULT_MAX_TOTAL_BYTES = 2L * 1024 * 1024 * 1024;
 
     private static final String ERROR_UNREADABLE = "import.preview.fileUnreadable";
@@ -66,7 +50,6 @@ public class ImportFileStagingService implements IImportFileStagingService {
 
     private final long maxTotalBytes;
 
-    /** The legacy migration runs at most once per instance, whatever the entry point. */
     private final AtomicBoolean legacyMigrationDone = new AtomicBoolean();
 
     @Autowired
@@ -75,10 +58,6 @@ public class ImportFileStagingService implements IImportFileStagingService {
         this(stagingStore, maxTotalBytes, MAX_AGE, CLAIMED_MAX_AGE);
     }
 
-    /**
-     * Test seam: the shipped lifetimes are constants, and only a caller that supplies shorter ones can
-     * exercise the boundaries without waiting a day.
-     */
     ImportFileStagingService(IImportFileStagingStore stagingStore, long maxTotalBytes, Duration maxAge,
             Duration claimedMaxAge) {
         this.stagingStore = stagingStore;
@@ -87,18 +66,12 @@ public class ImportFileStagingService implements IImportFileStagingService {
         this.claimedMaxAge = claimedMaxAge;
     }
 
-    /** Uploads of a previous run are adopted and abandoned ones dropped as soon as the application starts. */
     @PostConstruct
     void prepareStagingOnStartup() {
         migrateLegacyFilesOnce();
         cleanupStagingFiles();
     }
 
-    /**
-     * Drops what may go: everything unclaimed past its lifetime, everything claimed past the claim
-     * lifetime, and the oldest uploads while the directory is over its budget. The startup pass runs
-     * again every hour, so a staging directory nobody uses still empties.
-     */
     @Scheduled(fixedDelayString = "${chat2db.import.staging.cleanup-interval-ms:3600000}")
     public void cleanupStagingFiles() {
         try {
@@ -124,8 +97,6 @@ public class ImportFileStagingService implements IImportFileStagingService {
 
     @Override
     public File resolve(String fileId) {
-        // The identifier shape is checked before the file system is touched, so a crafted identifier
-        // can never name a path outside the staging directory.
         if (!ImportStagingFiles.isFileId(fileId)) {
             throw new BusinessException(ERROR_UNREADABLE);
         }
@@ -143,12 +114,21 @@ public class ImportFileStagingService implements IImportFileStagingService {
 
     @Override
     public void claimForTask(String fileId) {
-        resolve(fileId);
+        if (!ImportStagingFiles.isFileId(fileId)) {
+            throw new BusinessException(ERROR_UNREADABLE);
+        }
+        migrateLegacyFilesOnce();
+        try {
+            if (stagingStore.find(fileId).isEmpty()) {
+                throw new BusinessException(ERROR_UNREADABLE);
+            }
+        } catch (UncheckedIOException e) {
+            throw new BusinessException(ERROR_UNREADABLE, null, e);
+        }
         if (!stagingStore.saveClaim(fileId, Instant.now())) {
-            // The upload is then protected by the unclaimed lifetime alone, so a task that runs
-            // longer than that could lose its source file after a restart.
             log.warn("The claim of the staged import file {} is not recorded in the process index", fileId);
         }
+        cleanupStagingFiles();
     }
 
     @Override
@@ -159,15 +139,10 @@ public class ImportFileStagingService implements IImportFileStagingService {
         try {
             stagingStore.delete(fileId).ifPresent(file -> logDeletion(file, REASON_RELEASED));
         } catch (RuntimeException e) {
-            // Cleanup does not change the task outcome once execution has completed.
             log.warn("Failed to delete the staged import file {} after the task completed", fileId, e);
         }
     }
 
-    /**
-     * Drops every upload whose lifetime is over. An upload nobody claims lives {@link #MAX_AGE}; a
-     * claim protects it for {@link #CLAIMED_MAX_AGE} after the moment it was claimed.
-     */
     private void deleteExpiredFiles() {
         Instant now = Instant.now();
         Instant unclaimedDeadline = now.minus(maxAge);
@@ -185,11 +160,6 @@ public class ImportFileStagingService implements IImportFileStagingService {
         }
     }
 
-    /**
-     * Drops the oldest uploads until the staging directory fits its budget. A claim that is still in
-     * force is never dropped: an upload a running task reads must stay readable even when the
-     * directory is over its budget.
-     */
     private void deleteFilesOverBudget() {
         List<StagedImportFile> files = stagingStore.list();
         long total = files.stream().mapToLong(StagedImportFile::size).sum();
@@ -229,7 +199,6 @@ public class ImportFileStagingService implements IImportFileStagingService {
         }
     }
 
-    /** A lifetime in the unit it reads best in, so a short test lifetime does not log "0 d". */
     private static String lifetime(Duration lifetime) {
         if (lifetime.toDays() > 0) {
             return lifetime.toDays() + " d";
@@ -240,7 +209,6 @@ public class ImportFileStagingService implements IImportFileStagingService {
         return lifetime.toMinutes() + " min";
     }
 
-    /** Every removal is reported: the staging directory of a running product must be explainable. */
     private void logDeletion(StagedImportFile file, String reason) {
         log.info("Deleted the staged import file {} ({} byte(s), {})", file.path(), file.size(), reason);
     }

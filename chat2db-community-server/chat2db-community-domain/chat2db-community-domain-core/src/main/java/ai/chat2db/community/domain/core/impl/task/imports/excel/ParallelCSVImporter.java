@@ -50,12 +50,12 @@ final class ParallelCSVImporter extends BaseImporter {
                             throw e;
                         } catch (RuntimeException e) {
                             errors.rejectRow(rowNumber, rowSqlBuilder.displayValues(row), e);
+                            batcher[0].acceptRejectedRow();
                             return;
                         }
                         batcher[0].accept(rowNumber, rowSqlBuilder.insertTemplate(), parameters);
                     },
                     context::checkCancelled);
-            // Already submitted batches may still be running; EOF precedes their final drain.
             context.logInfo(TaskEventCode.FILE_READ_COMPLETED.name(), "Import file read completed");
             if (batcher[0] != null) {
                 batcher[0].flush();
@@ -66,8 +66,6 @@ final class ParallelCSVImporter extends BaseImporter {
             }
             throw failure;
         } finally {
-            // Workers must be drained before the error file and the checkpoint are finished; a
-            // worker that completed its batch just before the failure still counts as committed.
             try {
                 if (batcher[0] != null) {
                     batcher[0].close();

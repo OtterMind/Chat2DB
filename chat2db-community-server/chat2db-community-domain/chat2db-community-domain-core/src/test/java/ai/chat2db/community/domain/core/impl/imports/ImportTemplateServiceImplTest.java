@@ -5,6 +5,7 @@ import ai.chat2db.community.domain.api.service.imports.IImportTemplateStore;
 import ai.chat2db.community.domain.core.converter.ImportTemplateConverter;
 import ai.chat2db.community.storage.imports.FileImportTemplateStore;
 import ai.chat2db.community.tools.exception.BusinessException;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -48,10 +49,8 @@ class ImportTemplateServiceImplTest {
 
     private ObjectMapper objectMapper;
 
-    /** Where the store keeps the templates now. */
     private Path storageDirectory;
 
-    /** Where the templates were kept before the store moved under the workspace storage directory. */
     private Path legacyDirectory;
 
     private ImportTemplateServiceImpl service;
@@ -94,7 +93,6 @@ class ImportTemplateServiceImplTest {
         assertAll(
                 () -> assertEquals(Set.of("csv/csv-preset.json", "json/json-preset.json", "xls/xls-preset.json",
                         "xlsx/xlsx-preset.json"), templateFileNames()),
-                // Same instant for all four, so the name breaks the tie in the list.
                 () -> assertEquals(List.of("CSV", "JSON", "XLS", "XLSX"), fileTypesOf(service().list()))
         );
     }
@@ -151,7 +149,6 @@ class ImportTemplateServiceImplTest {
         ImportTemplate stored = service().list().get(0);
         assertAll(
                 () -> assertEquals(options, stored.getFormatOptions()),
-                // A request that omits the file type still lands under the type its options imply.
                 () -> assertEquals("CSV", stored.getFileType())
         );
     }
@@ -205,7 +202,6 @@ class ImportTemplateServiceImplTest {
                 () -> assertEquals("e2e-csv-preset", moved.path("name").asText()),
                 () -> assertEquals(CREATED_AT, moved.path("createdAt").asLong()),
                 () -> assertEquals(";", moved.path("formatOptions").path("csvOptions").path("delimiter").asText()),
-                // A document that cannot be read still moves, and is only left out of the list.
                 () -> assertFalse(Files.exists(damaged)),
                 () -> assertEquals(Set.of("csv/e2e-csv-preset.json", "damaged.json"), templateFileNames())
         );
@@ -355,7 +351,6 @@ class ImportTemplateServiceImplTest {
                 () -> assertEquals("GBK", colliding.path("formatOptions").path("csvOptions").path("encoding").asText())
         );
 
-        // Saving the first template again keeps its own file; the colliding file is untouched.
         service.upsert(template("a/b", "CSV", csvOptions("GB18030", ",", 1)));
 
         assertEquals(Set.of("csv/a-b.json", "csv/a-b-2.json"), templateFileNames());
@@ -469,7 +464,6 @@ class ImportTemplateServiceImplTest {
         assertAll(
                 () -> assertEquals("import.template.storageFailed", failure.getCode()),
                 () -> assertEquals(1, failure.getArgs().length),
-                // The stored template is untouched, and the failure leaves no temporary file behind.
                 () -> assertEquals("UTF-8", csvOptionsOf(service().list().get(0)).get("encoding")),
                 () -> assertEquals(0, temporaryFileCount())
         );
@@ -513,7 +507,6 @@ class ImportTemplateServiceImplTest {
         return template;
     }
 
-    /** A document of the version that predates the file type field, in the location it was kept in. */
     private Path writeLegacyTemplate(String fileName, String name, Map<String, Object> formatOptions)
             throws IOException {
         Map<String, Object> document = new LinkedHashMap<>();
@@ -550,9 +543,28 @@ class ImportTemplateServiceImplTest {
         return Map.of("excelOptions", Map.of("sheetIndex", 0, "hasHeader", true));
     }
 
-    @SuppressWarnings("unchecked")
+    @Test
+    void templateNameMaxLengthMatchesWizardInputLimit() throws IOException {
+        Path repoRoot = Path.of(System.getProperty("user.dir")).toAbsolutePath();
+        Path controls = null;
+        while (repoRoot != null) {
+            Path candidate = repoRoot.resolve(
+                    "chat2db-community-client/src/blocks/ImportAndExport/components/ImportWizard/ImportTemplateControls.tsx");
+            if (Files.isRegularFile(candidate)) {
+                controls = candidate;
+                break;
+            }
+            repoRoot = repoRoot.getParent();
+        }
+        assertTrue(controls != null && Files.isRegularFile(controls), "Missing ImportTemplateControls.tsx");
+        String source = Files.readString(controls, StandardCharsets.UTF_8);
+        assertTrue(source.contains("maxLength={" + ImportTemplateServiceImpl.MAX_NAME_LENGTH + "}"),
+                "ImportTemplateControls.tsx maxLength must match ImportTemplateServiceImpl.MAX_NAME_LENGTH");
+    }
+
     private Map<String, Object> csvOptionsOf(ImportTemplate template) {
-        return (Map<String, Object>) template.getFormatOptions().get("csvOptions");
+        return objectMapper.convertValue(template.getFormatOptions().get("csvOptions"),
+                new TypeReference<Map<String, Object>>() {});
     }
 
     private List<String> names(List<ImportTemplate> templates) {
@@ -567,7 +579,6 @@ class ImportTemplateServiceImplTest {
         return new LinkedHashSet<>(templateFiles());
     }
 
-    /** Every file below the storage directory, as a path relative to it. */
     private List<String> templateFiles() {
         if (!Files.isDirectory(storageDirectory)) {
             return List.of();
@@ -596,7 +607,6 @@ class ImportTemplateServiceImplTest {
         }
     }
 
-    /** The real store with a write that always fails, to check the reported storage error. */
     private final class FailingImportTemplateStore implements IImportTemplateStore {
 
         private final FileImportTemplateStore delegate = store();

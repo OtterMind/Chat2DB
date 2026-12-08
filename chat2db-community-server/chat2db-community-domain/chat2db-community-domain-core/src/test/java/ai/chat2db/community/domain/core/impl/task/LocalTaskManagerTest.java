@@ -466,6 +466,29 @@ class LocalTaskManagerTest {
     }
 
     @Test
+    void startupReconciliationPreservesPreparedErrorArtifact() throws Exception {
+        TestTaskStorage storage = new TestTaskStorage();
+        Task task = storage.create(newTask(), event(TaskEventCode.TASK_CREATED.name()));
+        Path errorDraft = Files.writeString(
+                tempDirectory.resolve(".task-" + task.getId() + "-error-rows.csv.part"), "rowNumber,reason,content\n");
+        storage.appendEvent(TaskEvent.builder()
+                .taskId(task.getId())
+                .level(TaskEventLevel.INFO.name())
+                .code(TaskEventCode.ARTIFACT_PREPARED.name())
+                .message("Error artifact prepared")
+                .details(Map.of(
+                        TaskConstants.ARTIFACT_TEMPORARY_PATH_DETAIL_KEY, errorDraft.toString(),
+                        TaskConstants.ARTIFACT_KIND_DETAIL_KEY, TaskConstants.ERROR_ARTIFACT_KIND))
+                .build());
+        taskManager = manager(storage, (spec, context) -> {});
+
+        taskManager.reconcileInterruptedTasks();
+
+        assertTrue(Files.exists(errorDraft), "error artifact prepared events must not be deleted by startup cleanup");
+        assertEquals(TaskStatus.FAILED.name(), storage.get(task.getId()).orElseThrow().getStatus());
+    }
+
+    @Test
     void artifactPreparationIsPersistedBeforePublication() throws Exception {
         AtomicReference<String> recordedTarget = new AtomicReference<>();
         TestTaskStorage storage = new TestTaskStorage() {

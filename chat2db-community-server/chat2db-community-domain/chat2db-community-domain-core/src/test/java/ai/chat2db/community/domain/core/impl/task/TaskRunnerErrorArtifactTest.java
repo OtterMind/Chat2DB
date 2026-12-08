@@ -46,11 +46,6 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/**
- * What the task layer does with the rejected-rows file of a failed run: a resumable import keeps it
- * (published and attached to the task), a task that cannot be continued keeps the historical
- * cleanup, and both keep their terminal status.
- */
 class TaskRunnerErrorArtifactTest {
 
     private static final String ERROR_CSV = "rowNumber,reason,content\n3,rejected,1|ok\n";

@@ -65,8 +65,6 @@ public abstract class BaseExporter implements IExportStrategy {
             throw new IllegalArgumentException("tableNames should not be null or empty");
         }
         try {
-            // The executor already moved the task to 10; the reporter carries that value until the
-            // first stage boundary so counter-only updates never regress the task.
             ExportProgressReporter progressReporter = new ExportProgressReporter(context, 10);
             if (tableNames.size() == 1) {
                 progressReporter.stage(20, TaskStage.EXPORTING.name(), "Exporting table data");

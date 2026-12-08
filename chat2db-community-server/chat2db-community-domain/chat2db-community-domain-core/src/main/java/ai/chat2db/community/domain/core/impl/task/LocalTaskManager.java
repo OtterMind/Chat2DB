@@ -134,11 +134,6 @@ public class LocalTaskManager {
                 .count();
     }
 
-    /**
-     * Moves an owned task to the CANCELLED terminal status and interrupts its execution: the task's
-     * future is cancelled and every registered resource (running JDBC statements) is cancelled.
-     * Returns false when the task already reached a terminal status or does not exist.
-     */
     boolean cancelTask(Long taskId) {
         if (taskId == null) {
             return false;
@@ -155,15 +150,11 @@ public class LocalTaskManager {
                 return false;
             }
             boolean wasRunning = TaskStatus.RUNNING.name().equals(task.getStatus());
-            // Persist the terminal status first: once the task is CANCELLED, the runner can no
-            // longer publish a SUCCESS result for it.
             if (!cancelPersistedTask(task)) {
                 return false;
             }
             runningTask.requestCancellation(wasRunning);
             if (!wasRunning) {
-                // A queued task never enters TaskRunner.run(), so its runner registration is released
-                // here; a task that does start sees the closed token and finishes without work.
                 runningTask.close();
                 runningTask.markFinished();
                 runningTaskRegistry.remove(taskId, runningTask);
@@ -312,7 +303,9 @@ public class LocalTaskManager {
             }
             for (TaskEvent event : events) {
                 Map<String, Object> details = event.getDetails();
-                if (TaskEventCode.ARTIFACT_PREPARED.name().equals(event.getCode())) {
+                if (TaskEventCode.ARTIFACT_PREPARED.name().equals(event.getCode())
+                        && !TaskConstants.ERROR_ARTIFACT_KIND.equals(
+                                detail(details, TaskConstants.ARTIFACT_KIND_DETAIL_KEY))) {
                     temporaryPath = detail(details, TaskConstants.ARTIFACT_TEMPORARY_PATH_DETAIL_KEY);
                 } else if (TaskEventCode.ARTIFACT_PUBLICATION_STARTED.name().equals(event.getCode())
                         || TaskEventCode.ARTIFACT_PUBLISHED.name().equals(event.getCode())) {

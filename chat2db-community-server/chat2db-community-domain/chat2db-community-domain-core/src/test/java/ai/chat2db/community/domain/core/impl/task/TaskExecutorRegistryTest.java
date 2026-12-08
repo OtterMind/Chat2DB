@@ -121,7 +121,6 @@ class TaskExecutorRegistryTest {
         ArtifactService failingArtifactService = new ArtifactServiceImpl() {
             @Override
             void moveArtifact(Path source, Path target) throws IOException {
-                // Simulate a failed atomic rename that has already left bytes in the target name.
                 Files.writeString(target, "partial");
                 throw new IOException("Publish failed");
             }

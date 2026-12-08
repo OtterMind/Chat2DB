@@ -152,11 +152,6 @@ public abstract class BaseExcelExporter extends BaseExporter {
     }
 
 
-    /**
-     * CSV rows go through {@link CsvWriter}, which reproduces the byte layout of the EasyExcel CSV
-     * path it replaced (UTF-8 byte order mark, {@code \r\n} records, minimal quoting) while honouring
-     * the encoding and delimiter of the task spec.
-     */
     private void writeCsvData(ResultSet resultSet, File file, String sheetName, ExportTaskSpec spec,
             SqlExecutionPlan executionPlan, TaskExecutionContext context, ExportProgressLogger progressLogger) {
         ExportCsvOptions csvOptions = ExportCsvOptions.of(spec.getEncoding(), spec.getDelimiter());

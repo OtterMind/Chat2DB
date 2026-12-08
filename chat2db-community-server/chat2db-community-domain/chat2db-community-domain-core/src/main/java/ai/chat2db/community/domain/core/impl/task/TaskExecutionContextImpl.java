@@ -43,7 +43,6 @@ final class TaskExecutionContextImpl implements TaskExecutionContext {
 
     private ArtifactDraft artifactDraft;
 
-    /** Secondary artifact that lists the rows an import could not store; staged lazily. */
     private ArtifactDraft errorArtifactDraft;
 
     private BufferedWriter artifactWriter;
@@ -132,7 +131,9 @@ final class TaskExecutionContextImpl implements TaskExecutionContext {
                             TaskConstants.ARTIFACT_TEMPORARY_PATH_DETAIL_KEY,
                             draft.getTemporaryFile().getAbsolutePath(),
                             TaskConstants.ARTIFACT_TARGET_PATH_DETAIL_KEY,
-                            draft.getTargetFile().getAbsolutePath()));
+                            draft.getTargetFile().getAbsolutePath(),
+                            TaskConstants.ARTIFACT_KIND_DETAIL_KEY,
+                            TaskConstants.PRIMARY_ARTIFACT_KIND));
             artifactDraft = draft;
             return draft;
         } catch (RuntimeException e) {
@@ -149,9 +150,14 @@ final class TaskExecutionContextImpl implements TaskExecutionContext {
         }
         ArtifactDraft draft = artifactService.createDraft(taskId, outputDirectory, fileName, mediaType);
         try {
-            // Deliberately no ARTIFACT_PREPARED event: that code marks the temporary path of the
-            // primary artifact for the interrupted-artifact cleanup, and a rejected-rows file must
-            // survive both the task and the application that produced it.
+            appendEvent(TaskEventLevel.INFO.name(), TaskEventCode.ARTIFACT_PREPARED.name(),
+                    "Error artifact prepared", Map.of(
+                            TaskConstants.ARTIFACT_TEMPORARY_PATH_DETAIL_KEY,
+                            draft.getTemporaryFile().getAbsolutePath(),
+                            TaskConstants.ARTIFACT_TARGET_PATH_DETAIL_KEY,
+                            draft.getTargetFile().getAbsolutePath(),
+                            TaskConstants.ARTIFACT_KIND_DETAIL_KEY,
+                            TaskConstants.ERROR_ARTIFACT_KIND));
             errorArtifactDraft = draft;
             return draft;
         } catch (RuntimeException e) {
@@ -197,7 +203,6 @@ final class TaskExecutionContextImpl implements TaskExecutionContext {
         }
         try {
             openArtifactWriter();
-            // Flush pending characters first so text and raw bytes keep their relative order.
             artifactWriter.flush();
             artifactOutputStream.write(buffer, offset, length);
         } catch (IOException e) {

@@ -17,7 +17,6 @@ import java.util.regex.Pattern;
  */
 public final class ImportStagingFiles {
 
-    /** Extensions an upload may carry, in the lower-case spelling used for file names. */
     private static final Set<String> ALLOWED_EXTENSIONS = Set.of(
             TaskFileFormat.CSV.name().toLowerCase(Locale.ROOT),
             TaskFileFormat.XLS.name().toLowerCase(Locale.ROOT),
@@ -25,7 +24,6 @@ public final class ImportStagingFiles {
             TaskFileFormat.JSON.name().toLowerCase(Locale.ROOT),
             TaskFileFormat.SQL.name().toLowerCase(Locale.ROOT));
 
-    /** The identifier shape an upload is stored under; a name that does not match never names a file. */
     private static final Pattern FILE_ID_PATTERN = Pattern.compile(
             "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
 

@@ -2,7 +2,6 @@ import type { BoundInfo } from '@/components/SelectBoundInfo';
 import { DatabaseCapability } from '@/constants/databaseCapabilities';
 import { getDatabaseSupport, isDatabaseCapabilitySupported } from '@/utils/databaseJudgments';
 
-/** A script runs in a namespace, never in a target table inherited from a data-file import. */
 export const sqlImportEnvironmentTarget = (environment: BoundInfo) => ({
   dataSourceId: environment.dataSourceId,
   databaseName: environment.databaseName,

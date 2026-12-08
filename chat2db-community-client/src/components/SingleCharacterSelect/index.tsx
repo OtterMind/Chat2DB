@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 import { Divider, Input, Select } from 'antd';
 
 export interface SingleCharacterSelectProps {
-  /** Omitted when the owner renders the label itself (for example inside a form item). */
   label?: string;
   value: string;
   options: { value: string; label: string }[];

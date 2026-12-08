@@ -32,26 +32,14 @@ import type { ISqlImportOptions } from '@/typings/importExport';
 interface IProps {
   className?: string;
   fillHeight?: boolean;
-  /** Present when the wizard was opened from a finished task ("new from this configuration"). */
   restoredSpec?: RestoredTaskSpec | null;
   setIsReady?: (p: boolean) => void;
   onImportFileChange?: (file?: FileUrl) => void;
-  /** Reports the file type the user picked; the import wizard uses it to choose the format step. */
   onFileTypeChange?: (fileType: ImportExportFileType) => void;
-  /** Controlled SQL import encoding, so the import wizard can render it in its own format step. */
   sqlImportOptions?: ISqlImportOptions;
   onSqlImportOptionsChange?: (value: ISqlImportOptions) => void;
-  /** Hides the SQL encoding field when the owner renders it elsewhere. */
   hideSqlImportOptions?: boolean;
-  /**
-   * Import target chosen by the owner (the import wizard can switch it); it overrides the bound
-   * table in the submit parameters and in the read-only row.
-   */
   targetTableName?: string;
-  /**
-   * Searchable target table picker of the import wizard. It replaces the read-only row on the file
-   * step; the export path keeps the bound table row.
-   */
   targetTableField?: ReactNode;
   sqlExecutionEnvironment?: BoundInfo;
   executionEnvironmentField?: ReactNode;
@@ -61,7 +49,6 @@ export interface ImportExportFileRef {
   getValues: () => ExportTaskParams | ImportTaskParams | null;
 }
 
-/** Character sets the export writer supports; the backend rejects anything outside this list. */
 const EXPORT_ENCODING_OPTIONS = [
   'UTF-8',
   'GBK',
@@ -101,7 +88,6 @@ const ImportExportFile = forwardRef((props: IProps, ref: ForwardedRef<ImportExpo
   const [internalSqlImportOptions, setInternalSqlImportOptions] = useState(
     () => restoredSpec?.sqlImportOptions ?? DEFAULT_SQL_IMPORT_OPTIONS,
   );
-  // The import wizard owns the value so it can render the encoding field in its format step.
   const sqlImportOptions = controlledSqlImportOptions ?? internalSqlImportOptions;
   const updateSqlImportOptions = (value: ISqlImportOptions) => {
     setInternalSqlImportOptions(value);
@@ -109,7 +95,6 @@ const ImportExportFile = forwardRef((props: IProps, ref: ForwardedRef<ImportExpo
   };
   const uploadRef = useRef<UploadLocalFileRef>(null);
   const [selectedFiles, setSelectedFiles] = useState<FileUrl[]>([]);
-  // The export directory is a desktop concept; a restored spec never seeds it on web.
   const [exportLocation, setExportLocation] = useState<string>(() =>
     isDesktop ? restoredSpec?.exportPath ?? '' : '',
   );
@@ -127,7 +112,6 @@ const ImportExportFile = forwardRef((props: IProps, ref: ForwardedRef<ImportExpo
   const isImport = importExportDataBoundInfo?.type === ImportExportType.IMPORT;
   const isExport = importExportDataBoundInfo?.type === ImportExportType.EXPORT;
   const isSqlImport = isImport && formValue.exportType === ImportExportFileType.SQL;
-  // A SQL script runs in the bound environment, so only a data file has a switchable target table.
   const showTargetTableField = isImport && !isSqlImport && targetTableField != null;
   const showExecutionEnvironmentField = isSqlImport && executionEnvironmentField != null;
 
@@ -148,9 +132,7 @@ const ImportExportFile = forwardRef((props: IProps, ref: ForwardedRef<ImportExpo
     }
   }, [importExportDataBoundInfo, formValue.exportType, isImport]);
 
-  // Gets the corresponding file type based on the export type
   const uploadLocalFileAccept = useMemo(() => {
-    // Keep this stable while detecting a selected file: accept changes clear UploadLocalFile.
     if (isImport) return exportTypeOptions.map(({ accept }) => accept).join(',');
     return formValue.exportType
       ? exportTypeOptions.find((item) => item.value === formValue.exportType)?.accept
@@ -202,15 +184,12 @@ const ImportExportFile = forwardRef((props: IProps, ref: ForwardedRef<ImportExpo
           importFormat === ImportExportFileType.SQL
             ? ImportExportTaskType.SQL_FILE_IMPORT
             : ImportExportTaskType.DATA_FILE_IMPORT,
-        // The wizard can change the import target, so its controlled value wins over the bound one.
         tableName: targetTableName || tableName,
         sourceFile: selectedFiles[0]?.filePath || '',
         ...(importFormat === ImportExportFileType.SQL ? {
           sqlImportOptions,
           ...(sqlExecutionEnvironment ? sqlImportEnvironmentTarget(sqlExecutionEnvironment) : {}),
         } : {}),
-        // SQL-script imports have no mapping step, so a restored task keeps the policies it ran with;
-        // mapped imports take them from the wizard's confirm step instead.
         ...(restoredSpec?.importPolicies ?? {}),
       };
     },
@@ -276,13 +255,11 @@ const ImportExportFile = forwardRef((props: IProps, ref: ForwardedRef<ImportExpo
       </Form.Item>
       </div>
       {isExport && (
-        // The header switch precedes the destination: it changes the file, the destination does not.
         <Form.Item label={`${i18n('workspace.importExport.containsHeader')}:`} name="containsHeader" valuePropName="checked">
           <Switch aria-label={i18n('workspace.importExport.containsHeader')} />
         </Form.Item>
       )}
       {isExport && formValue.exportType === ImportExportFileType.CSV && (
-        // CSV output options: the character set and the field delimiter of the produced file.
         <>
           <Form.Item label={`${i18n('workspace.importExport.encoding')}:`} name="encoding">
             <Select options={EXPORT_ENCODING_OPTIONS} />

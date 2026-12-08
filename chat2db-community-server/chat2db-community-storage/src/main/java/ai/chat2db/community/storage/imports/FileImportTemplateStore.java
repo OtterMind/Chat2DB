@@ -30,21 +30,10 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
-/**
- * File backed {@link IImportTemplateStore}.
- * <p>
- * Layout: {@code <storage base path>/import-templates/<type>/<file name>.json}, where the type
- * directory is the lower-case file type of the document and the file name is the sanitized template
- * name. A document whose file type is unknown stays in the template root.
- * <p>
- * Every access takes {@link #lock}: a save is a read-modify-write of the template directory and two
- * concurrent saves must not pick the same free file name.
- */
 @Slf4j
 @Component
 public class FileImportTemplateStore implements IImportTemplateStore {
 
-    /** Directory name pieces of the workspace storage location. */
     public static final String STORAGE_DIRECTORY_NAME = "storage";
 
     public static final String TEMPLATE_DIRECTORY_NAME = "import-templates";
@@ -55,10 +44,6 @@ public class FileImportTemplateStore implements IImportTemplateStore {
 
     static final int MAX_FILE_NAME_ATTEMPTS = 1000;
 
-    /**
-     * Backup directory written next to the template directory before a legacy document is moved. A
-     * timestamp keeps the backups of two migrations apart.
-     */
     static final String BACKUP_DIRECTORY_PREFIX = "import-templates-backup-";
 
     private static final String TEMPORARY_FILE_PREFIX = ".import-templates-";
@@ -81,19 +66,16 @@ public class FileImportTemplateStore implements IImportTemplateStore {
         this(objectMapper, defaultRootDirectory(), defaultLegacyDirectory());
     }
 
-    /** Test seam: the shipped locations are derived from the user home, tests pass their own. */
     public FileImportTemplateStore(ObjectMapper objectMapper, Path rootDirectory, Path legacyDirectory) {
         this.objectMapper = objectMapper;
         this.rootDirectory = rootDirectory;
         this.legacyDirectory = legacyDirectory;
     }
 
-    /** The workspace storage location of the templates. */
     public static Path defaultRootDirectory() {
         return Path.of(ConfigUtils.getEnvBasePath(), STORAGE_DIRECTORY_NAME, TEMPLATE_DIRECTORY_NAME);
     }
 
-    /** The location templates were written to before the workspace storage directory carried them. */
     public static Path defaultLegacyDirectory() {
         return Path.of(ConfigUtils.getBasePath(), TEMPLATE_DIRECTORY_NAME);
     }
@@ -134,8 +116,6 @@ public class FileImportTemplateStore implements IImportTemplateStore {
             String name = template.getName() == null ? null : template.getName().trim();
             Path directory = templateDirectory(template.getFileType());
             Optional<Path> existing = storedTemplateFile(name);
-            // The name identifies the template, the file type owns the directory: a preset stored
-            // under another type moves into the directory of the type it is saved as.
             Path target = existing
                     .filter(file -> Objects.equals(file.getParent(), directory))
                     .orElseGet(() -> availableTemplateFile(directory, name));
@@ -173,11 +153,6 @@ public class FileImportTemplateStore implements IImportTemplateStore {
         return sanitized.isEmpty() ? null : sanitized;
     }
 
-    /**
-     * One pass over the legacy location: every readable document moves to the directory of its file
-     * type, a document that names no type but carries an option group is rewritten with the type that
-     * group implies, and every document is copied to a backup directory first.
-     */
     @Override
     public int migrateLegacyTemplates() {
         lock.lock();
@@ -193,8 +168,6 @@ public class FileImportTemplateStore implements IImportTemplateStore {
             try {
                 backupDirectory = createBackupDirectory();
             } catch (IOException e) {
-                // Moving without a backup could lose a template, so the migration waits for a run that
-                // can write one.
                 log.warn("Keeping {} legacy import template(s) in {}: no backup directory is available",
                         files.size(), legacyDirectory, e);
                 return 0;
@@ -212,7 +185,6 @@ public class FileImportTemplateStore implements IImportTemplateStore {
         }
     }
 
-    /** The template root plus every type directory, or only the requested type directory. */
     private List<Path> readDirectories(String fileType) {
         if (StringUtils.isBlank(fileType)) {
             List<Path> directories = new ArrayList<>();
@@ -225,11 +197,6 @@ public class FileImportTemplateStore implements IImportTemplateStore {
         return directoryName == null ? List.of() : List.of(rootDirectory.resolve(directoryName));
     }
 
-    /**
-     * Reads every stored template of the requested file type, in directory order. A file type narrows
-     * the read to the directory of that type; without one the template root and every type directory
-     * are read.
-     */
     private List<StoredTemplate> readStoredTemplates(String fileType) {
         List<StoredTemplate> stored = new ArrayList<>();
         for (Path directory : readDirectories(fileType)) {
@@ -256,7 +223,6 @@ public class FileImportTemplateStore implements IImportTemplateStore {
         return stored;
     }
 
-    /** Only visible JSON documents are templates; temporary and hidden files are not listed. */
     private boolean isTemplateFile(Path file) {
         Path fileName = file.getFileName();
         if (fileName == null || !Files.isRegularFile(file)) {
@@ -267,11 +233,6 @@ public class FileImportTemplateStore implements IImportTemplateStore {
                 && !name.startsWith(TEMPORARY_FILE_PREFIX);
     }
 
-    /**
-     * One damaged file only removes its own template from the list: the other presets stay usable,
-     * and the file is left untouched so the user can inspect or repair it.
-     */
-    // impl-contract: fallback - a single unreadable template file must not fail the whole list.
     private ImportTemplate readTemplate(Path file) {
         try {
             ImportTemplate template = objectMapper.readValue(file.toFile(), ImportTemplate.class);
@@ -279,7 +240,6 @@ public class FileImportTemplateStore implements IImportTemplateStore {
                 log.warn("Skipping import template file without a name: {}", file);
                 return null;
             }
-            // The name is the identity a save and a delete match on, so it is read in its stored form.
             template.setName(template.getName().trim());
             return template;
         } catch (IOException | RuntimeException e) {
@@ -288,7 +248,6 @@ public class FileImportTemplateStore implements IImportTemplateStore {
         }
     }
 
-    /** The file that already holds this template name, if any. */
     private Optional<Path> storedTemplateFile(String name) {
         return readStoredTemplates(null).stream()
                 .filter(entry -> Objects.equals(entry.template().getName(), name))
@@ -296,12 +255,6 @@ public class FileImportTemplateStore implements IImportTemplateStore {
                 .findFirst();
     }
 
-    /**
-     * The file a template name occupies, used when no readable document carries that name: the
-     * directory of the given file type comes first, then every other template directory, then the
-     * root. A document whose options were edited by hand, or one that cannot be read at all, is
-     * still reachable by name.
-     */
     private Optional<Path> sanitizedTemplateFile(String name, String fileType) {
         String fileName = sanitizedFileName(name);
         if (fileName == null) {
@@ -323,17 +276,11 @@ public class FileImportTemplateStore implements IImportTemplateStore {
                 .findFirst();
     }
 
-    /** The directory a file type is stored in; an unknown type stays in the template root. */
     private Path templateDirectory(String fileType) {
         String directoryName = ImportTemplateFileTypes.directoryName(fileType);
         return directoryName == null ? rootDirectory : rootDirectory.resolve(directoryName);
     }
 
-    /**
-     * A free file inside one template directory. Two template names can sanitize to the same file
-     * name; in that case the second template gets a numbered suffix, and the name inside the file
-     * stays authoritative.
-     */
     private Path availableTemplateFile(Path directory, String name) {
         String baseName = sanitizedFileName(name);
         if (baseName == null) {
@@ -361,7 +308,6 @@ public class FileImportTemplateStore implements IImportTemplateStore {
         return value.substring(start, end);
     }
 
-    /** Resolves one file name inside one template directory and refuses to leave it. */
     Path resolveTemplateFile(Path directory, String fileName) {
         Path parent = directory.toAbsolutePath().normalize();
         Path file = parent.resolve(fileName).normalize();
@@ -385,7 +331,6 @@ public class FileImportTemplateStore implements IImportTemplateStore {
         }
     }
 
-    /** Replaces one template file in a single step; a filesystem without atomic rename falls back. */
     void replaceTemplateFile(Path temporary, Path target) throws IOException {
         try {
             Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
@@ -422,7 +367,6 @@ public class FileImportTemplateStore implements IImportTemplateStore {
         }
     }
 
-    /** Moves one legacy document; a document that stays behind is reported and never dropped. */
     private boolean migrateLegacyTemplate(Path file, Path backupDirectory) {
         try {
             ImportTemplate template = readTemplate(file);
@@ -439,8 +383,6 @@ public class FileImportTemplateStore implements IImportTemplateStore {
             Files.createDirectories(target.getParent());
             moveTemplateFile(file, target);
             if (template != null && !Objects.equals(template.getFileType(), fileType)) {
-                // The document was written before templates recorded their type, so it is rewritten
-                // with the type its option group implies; the content stays the authority.
                 template.setFileType(fileType);
                 writeTemplate(target, template);
             }
@@ -452,10 +394,6 @@ public class FileImportTemplateStore implements IImportTemplateStore {
         }
     }
 
-    /**
-     * Where one legacy document belongs: the directory of its file type when that is known, otherwise
-     * its own place below the template root.
-     */
     private Path legacyTarget(Path file, String fileType) {
         if (fileType != null) {
             return templateDirectory(fileType).resolve(file.getFileName());
@@ -463,7 +401,6 @@ public class FileImportTemplateStore implements IImportTemplateStore {
         return rootDirectory.resolve(relativeToLegacyDirectory(file));
     }
 
-    /** Moves one template file in a single step; a filesystem without atomic rename falls back. */
     void moveTemplateFile(Path source, Path target) throws IOException {
         try {
             Files.move(source, target, StandardCopyOption.ATOMIC_MOVE);
@@ -478,7 +415,6 @@ public class FileImportTemplateStore implements IImportTemplateStore {
         Files.copy(file, target, StandardCopyOption.REPLACE_EXISTING);
     }
 
-    /** Resolves a relative path below one directory and refuses to leave it. */
     Path resolveBelow(Path directory, Path relative) {
         Path parent = directory.toAbsolutePath().normalize();
         Path file = parent.resolve(relative).normalize();
@@ -492,10 +428,6 @@ public class FileImportTemplateStore implements IImportTemplateStore {
         return legacyDirectory.toAbsolutePath().normalize().relativize(file.toAbsolutePath().normalize());
     }
 
-    /**
-     * A backup directory next to the template directory, or one in the temporary directory when that
-     * location cannot be written.
-     */
     private Path createBackupDirectory() throws IOException {
         String name = BACKUP_DIRECTORY_PREFIX + BACKUP_TIMESTAMP.format(Instant.now());
         Path parent = rootDirectory.toAbsolutePath().normalize().getParent();
@@ -517,7 +449,6 @@ public class FileImportTemplateStore implements IImportTemplateStore {
         return stored.stream().map(StoredTemplate::template).collect(Collectors.toList());
     }
 
-    /** One template file on disk together with the template it holds. */
     private record StoredTemplate(Path file, ImportTemplate template) {
     }
 }

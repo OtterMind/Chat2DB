@@ -31,10 +31,6 @@ public final class ImportTemplateFileTypes {
     /** Option group that identifies a JSON document. */
     public static final String JSON_OPTIONS = "jsonOptions";
 
-    /**
-     * Stored file types and their directories, in the order a fallback read walks them. Excel comes
-     * before JSON only to keep the order stable.
-     */
     private static final Map<String, String> DIRECTORIES_BY_TYPE = directoriesByType();
 
     private ImportTemplateFileTypes() {
@@ -100,7 +96,6 @@ public final class ImportTemplateFileTypes {
         directories.put(TaskFileFormat.XLSX.name(), TaskFileFormat.XLSX.name().toLowerCase(Locale.ROOT));
         directories.put(TaskFileFormat.XLS.name(), TaskFileFormat.XLS.name().toLowerCase(Locale.ROOT));
         directories.put(TaskFileFormat.JSON.name(), TaskFileFormat.JSON.name().toLowerCase(Locale.ROOT));
-        // A plain immutable copy would drop the declared order the fallback read depends on.
         return Collections.unmodifiableMap(directories);
     }
 }

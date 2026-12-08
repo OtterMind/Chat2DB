@@ -245,9 +245,6 @@ export const useStyles = createStyles(({ css, token, cx }) => {
       overflow-wrap: anywhere;
       font-variant-numeric: tabular-nums;
     `,
-    // Row actions stay visible and hit-testable: hiding them behind a hover-only reveal made
-    // them unreachable for pointer input that does not hover first (touch, and any automation
-    // whose hit-target check runs before the mouse moves), which silently dead-ended Cancel.
     taskActions: cx(
       'task-item-actions',
       css`

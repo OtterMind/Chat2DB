@@ -97,7 +97,6 @@ class ImportRowBatcherStartupTest {
 
             assertSame(failure, assertThrows(OutOfMemoryError.class, () -> {
                 if (duringAccept) {
-                    // The payload limit flushes the pending batch before adding this row.
                     batcher.accept(2, "INSERT INTO unused VALUES (?)", List.of("x".repeat(2 * 1024 * 1024)));
                 } else {
                     batcher.flush();

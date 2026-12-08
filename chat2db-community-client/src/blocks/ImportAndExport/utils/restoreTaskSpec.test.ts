@@ -59,7 +59,6 @@ function restoresADomainImportSpec() {
     'the source file must be re-selected and file-derived options are re-read from the file',
   );
   assert.deepEqual(result.restore.notices[0].params, ['orders.csv']);
-  // An unknown backend field must not leak into the restore or break it.
   assert.equal('backendOnlyField' in result.restore, false);
 }
 

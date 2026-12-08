@@ -1,8 +1,6 @@
 import { createStyles } from 'antd-style';
 
 export const useStyles = createStyles(({ css, cx, token }) => {
-  // The delete action is always visible and hit-testable; a hover-only reveal makes it
-  // unreachable for pointer input that does not hover first (touch, automation).
   const deleteIconBox = cx(css`
     flex-shrink: 0;
   `);
@@ -35,7 +33,6 @@ export const useStyles = createStyles(({ css, cx, token }) => {
       align-items: center;
       gap: 8px;
       padding: 63px 0px;
-      /* A filled block marks the drop target; the outline is reserved for hover and drag-over. */
       border: 1px solid transparent;
       cursor: pointer;
       border-radius: 8px;

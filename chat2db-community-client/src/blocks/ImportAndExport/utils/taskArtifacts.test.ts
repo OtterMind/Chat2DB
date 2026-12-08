@@ -55,7 +55,6 @@ test('derives the rate from the checkpoint and the persisted timestamps', () => 
     }),
     { processedRows: 33500, totalRows: null, rowsPerSecond: 3350, etaSeconds: null },
   );
-  // A finished task keeps the rate it ended with, even when the clock moved on.
   assert.deepEqual(
     buildTaskProgressSummary({
       checkpointJson: '{"processedRows":1000}',

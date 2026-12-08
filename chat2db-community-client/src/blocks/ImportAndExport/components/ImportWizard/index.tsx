@@ -88,14 +88,11 @@ import ImportSummary from './ImportSummary';
 import { useStyles } from './style';
 
 interface IProps {
-  /** Prefill produced by "new from this configuration"; null for a regular import. */
   restoredSpec?: RestoredTaskSpec | null;
   onSubmitted: (taskId: number) => void;
-  /** Reports a locale-independent key so the owner can name the visible step. */
   onStepTitleChange?: (key: ImportWizardStepTitleKey | null) => void;
 }
 
-/** The one option group the current file format sends to the preview and execute endpoints. */
 interface ResolvedFileOptions {
   csvOptions?: ICsvOptions;
   jsonOptions?: IJsonOptions;
@@ -123,22 +120,12 @@ const describeCharacter = (value: string) => {
   return key ? i18n(key) : value;
 };
 
-/**
- * Data files use four steps; SQL scripts edit their encoding directly on confirmation.
- *
- * The format step owns the preview request: it is sent when the step is entered or an option
- * changes, and the mapping step reuses it while the configuration stays the same. The file step can
- * switch the target table, which drops the mapping of the previous table and asks for a new preview.
- * Mapping templates live in the backend user data directory through `utils/importTemplates`.
- */
 export default function ImportWizard({ restoredSpec, onSubmitted, onStepTitleChange }: IProps) {
   const { styles, cx } = useStyles();
   const [modal, modalContextHolder] = Modal.useModal();
   const importExportFileRef = useRef<ImportExportFileRef>(null);
   const stagingRef = useRef<{ file: FileUrl; promise: Promise<string> } | null>(null);
-  /** Answers of preview requests of a target table the user already left are ignored. */
   const previewRequestGenerationRef = useRef(0);
-  /** Configuration key of the preview the wizard requested by itself, so it is not retried. */
   const autoPreviewKeyRef = useRef<string>();
   const autoPreviewTimerRef = useRef<ReturnType<typeof setTimeout>>();
   const { importExportDataBoundInfo, setImportExportDataBoundInfo } = useImportExportStore((state) => ({
@@ -160,10 +147,8 @@ export default function ImportWizard({ restoredSpec, onSubmitted, onStepTitleCha
     };
   }, [selectedSqlEnvironment, dataSources]);
   const [importFile, setImportFile] = useState<FileUrl>();
-  // The bound table is only the starting point: the file step can switch the import target.
   const [tableName, setTableName] = useState(() => importExportDataBoundInfo?.tableName || '');
   const [targetTableNotice, setTargetTableNotice] = useState<{ tableName: string } | null>(null);
-  /** Template the user applied on the format step, reported by the confirmation summary. */
   const [appliedTemplateName, setAppliedTemplateName] = useState<string | null>(null);
   const [fileType, setFileType] = useState<ImportExportFileType>(
     () => restoredSpec?.formValue.exportType ?? ImportExportFileType.CSV,
@@ -196,7 +181,6 @@ export default function ImportWizard({ restoredSpec, onSubmitted, onStepTitleCha
   const schemaName = importExportDataBoundInfo?.schemaName;
   const dataSourceName = importExportDataBoundInfo?.dataSourceName;
   const selectedFileName = importFile?.fileName || importFile?.file?.name || importFile?.filePath || '';
-  // File selection synchronizes this type with the visible selector and submit parameters.
   const fileFormat = fileType;
   const isCsv = fileFormat === ImportExportFileType.CSV;
   const isJson = fileFormat === ImportExportFileType.JSON;
@@ -252,8 +236,6 @@ export default function ImportWizard({ restoredSpec, onSubmitted, onStepTitleCha
     ? 'failed'
     : 'idle';
   const gateState = { fileSelected: importFile != null, previewRequired, previewStatus };
-  // Stage the file as soon as it is picked: the preview and the sheet list both need a file id,
-  // and staging earlier is what lets the format step list worksheets.
   useEffect(() => {
     if (!importFile || !previewRequired) {
       stagingRef.current = null;
@@ -312,7 +294,6 @@ export default function ImportWizard({ restoredSpec, onSubmitted, onStepTitleCha
         if (active) setSheets(names);
       })
       .catch(() => {
-        // Worksheets only refine the selection; the preview below already reports file problems.
         if (active) setSheets([]);
       });
     return () => {
@@ -320,8 +301,6 @@ export default function ImportWizard({ restoredSpec, onSubmitted, onStepTitleCha
     };
   }, [fileId, isExcel, dataSourceId, databaseName, schemaName]);
 
-  // Presets belong to one file type, so the wizard asks for the type of the file it is importing;
-  // switching the file asks again instead of offering presets that cannot apply.
   useEffect(() => {
     let active = true;
     void loadImportTemplates({ fileType: fileFormat }).then((stored) => {
@@ -334,21 +313,14 @@ export default function ImportWizard({ restoredSpec, onSubmitted, onStepTitleCha
     };
   }, [fileFormat]);
 
-  /** Drops the answer of a preview request that belongs to a target table the user has left. */
   const invalidatePendingPreview = () => {
     previewRequestGenerationRef.current += 1;
     setLoadingPreview(false);
   };
 
-  /**
-   * Sends the preview request once per file plus options. Returns the loaded preview, or null when
-   * the request failed, so the caller can keep the user on the format step instead of letting them
-   * pass a broken configuration to the mapping step.
-   */
   const loadPreview = useCallback(
     async (
       overrides?: ImportTemplateFormatOptions,
-      // A target table switch has to name the new table before its state update is visible here.
       tableNameOverride?: string,
     ): Promise<IImportPreview | null> => {
       if (!previewRequired || dataSourceId == null || !databaseName) {
@@ -440,11 +412,6 @@ export default function ImportWizard({ restoredSpec, onSubmitted, onStepTitleCha
     ],
   );
 
-  /**
-   * The format step can only be left with a loaded preview, so it requests one on entry and after
-   * every option change (debounced). A configuration that already failed is not requested again
-   * here: the error stays visible and the user retries it with the "next" button.
-   */
   useEffect(() => {
     const attempt = { attemptedKey: autoPreviewKeyRef.current, currentPreviewKey };
     const state = { fileSelected: importFile != null, previewRequired, previewStatus };
@@ -478,13 +445,11 @@ export default function ImportWizard({ restoredSpec, onSubmitted, onStepTitleCha
   const mappedTargetCount = Object.values(mapping).filter(
     (target) => target && target !== SKIP_IMPORT_SOURCE_FIELD,
   ).length;
-  // A failed preview keeps the button clickable so the user can retry it by hand.
   const mappingValid = previewReady && mappedTargetCount > 0 && blockedColumns.length === 0 &&
     Object.keys(duplicateMappings).length === 0;
   const sqlEnvironmentReady = isSqlImportEnvironmentReady(sqlExecutionEnvironment);
   const canPressNext = canPressImportWizardNext(step, { ...gateState, mappingValid }) &&
     (!isSql || sqlEnvironmentReady);
-  // The format step reports parsing problems inline next to its own retry button.
   const stepError =
     error ??
     (isImportWizardLastStep(step) || step === IMPORT_WIZARD_FORMAT_STEP ? null : previewError ?? stagingError);
@@ -494,11 +459,6 @@ export default function ImportWizard({ restoredSpec, onSubmitted, onStepTitleCha
     setError(null);
   };
 
-  /**
-   * The file step can switch the import target. Different target columns mean the mapping the user
-   * picked for the previous table is dropped, the loaded preview is invalidated, and the preview of
-   * the new table is requested again through the same path as the first one.
-   */
   const handleTargetTableChange = (nextTableName: string) => {
     const plan = planImportTargetTableSwitch({
       previousTableName: tableName,
@@ -511,7 +471,6 @@ export default function ImportWizard({ restoredSpec, onSubmitted, onStepTitleCha
     invalidatePendingPreview();
     setTableName(plan.tableName);
     if (plan.previewReloadRequired) {
-      // Clearing the attempt lets the format step ask for the new table; the old answer is dropped.
       autoPreviewKeyRef.current = undefined;
       setPreview(null);
       setLoadedPreviewKey(undefined);
@@ -543,11 +502,6 @@ export default function ImportWizard({ restoredSpec, onSubmitted, onStepTitleCha
     return undefined;
   };
 
-  /**
-   * The presets the format step may offer. The store already answers with the current file type;
-   * filtering again drops the presets of other types a save or delete response still carries, and
-   * keeps an unknown-type legacy preset applicable instead of losing it.
-   */
   const visibleTemplates = useMemo(
     () => filterImportTemplatesByFileType(templates, fileFormat),
     [templates, fileFormat],
@@ -565,7 +519,6 @@ export default function ImportWizard({ restoredSpec, onSubmitted, onStepTitleCha
     }
   };
 
-  /** A template is the option group of one file format plus the format it belongs to. */
   const handleSaveTemplate = (name: string) => {
     const template: ImportTemplate = {
       name,
@@ -603,21 +556,13 @@ export default function ImportWizard({ restoredSpec, onSubmitted, onStepTitleCha
     void persist(false);
   };
 
-  /**
-   * Applies a stored format preset: the option controls of the current step take the saved values
-   * and the file is parsed again through the ordinary preview path, so the mapping step previews
-   * what the preset produces.
-   */
   const handleApplyTemplate = async (template: ImportTemplate) => {
     if (executing) {
       return;
     }
     const formatOptions = template.formatOptions;
-    // The type of a preset owns its option group; an unknown-type preset falls back to the group of
-    // the file being imported.
     const formatKey = templateOptionKey(template.fileType) ?? templateOptionKey(fileFormat);
     if (!formatKey || !formatOptions?.[formatKey]) {
-      // A preset belongs to one file format; applying it to another file would change nothing.
       staticMessage.warning(i18n('workspace.importExport.template.appliedNone'));
       return;
     }
@@ -633,7 +578,6 @@ export default function ImportWizard({ restoredSpec, onSubmitted, onStepTitleCha
   const handleDeleteTemplate = (template: ImportTemplate) => {
     void deleteImportTemplate(template.name, { fileType: template.fileType }).then((result) => {
       if (result.status === 'storageUnavailable') {
-        // The store rejected the delete: the template is still there, and the user has to know.
         staticMessage.error(i18n('workspace.importExport.template.deleteFailed'));
         return;
       }
@@ -791,7 +735,6 @@ export default function ImportWizard({ restoredSpec, onSubmitted, onStepTitleCha
     return [];
   })();
 
-  // The step bar is gone, so the dialog title names the step the user is looking at.
   useEffect(() => {
     onStepTitleChange?.(getImportWizardStepTitleKey(step, isSql));
   }, [onStepTitleChange, step, isSql]);
@@ -869,8 +812,6 @@ export default function ImportWizard({ restoredSpec, onSubmitted, onStepTitleCha
                 />
               </div>
             </div>
-            {/* Parsing reports itself through the options and the button state; only a failure
-                earns a line, with the way out next to it. */}
             {previewRequired && (previewError || stagingError) && (
               <div className={styles.parseStatus}>
                 <span className={styles.parseStatusError}>{previewError ?? stagingError}</span>

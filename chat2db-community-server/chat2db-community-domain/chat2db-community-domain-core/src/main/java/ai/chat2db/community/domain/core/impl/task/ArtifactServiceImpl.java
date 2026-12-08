@@ -63,10 +63,7 @@ public class ArtifactServiceImpl implements ArtifactService {
             if (!Files.isRegularFile(source) || !Files.isReadable(source)) {
                 throw new IllegalStateException("Artifact draft is not readable");
             }
-            // Reserve the target name by creating the empty file first; the completed draft then
-            // replaces it, so the name cannot be taken by another writer in between.
             try (OutputStream ignored = createTarget(draft)) {
-                // The reserved target stays empty until the draft is published.
             }
             Path target = draft.getTargetFile().toPath();
             try {
@@ -89,10 +86,6 @@ public class ArtifactServiceImpl implements ArtifactService {
         }
     }
 
-    /**
-     * Publishes the completed draft with an atomic rename, which avoids copying the whole artifact
-     * again. Filesystems that cannot rename (for example across devices) fall back to the copy path.
-     */
     void publishArtifact(Path source, Path target) throws IOException {
         try {
             moveArtifact(source, target);
@@ -183,15 +176,41 @@ public class ArtifactServiceImpl implements ArtifactService {
         return cleaned;
     }
 
+    @Override
+    public boolean isInternalArtifact(String path) {
+        if (StringUtils.isBlank(path)) {
+            return false;
+        }
+        try {
+            Path candidate = Path.of(path).toAbsolutePath().normalize();
+            return candidate.startsWith(internalArtifactsDirectory())
+                    || candidate.startsWith(internalErrorDirectory());
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    public static Path downloadsDirectory() {
+        return new File(System.getProperty("user.home"), "Downloads").toPath().toAbsolutePath().normalize();
+    }
+
+    static Path internalArtifactsDirectory() {
+        return new File(ConfigUtils.getEnvBasePath(), "artifacts").toPath().toAbsolutePath().normalize();
+    }
+
+    static Path internalErrorDirectory() {
+        return new File(ConfigUtils.getBasePath(), "import-errors").toPath().toAbsolutePath().normalize();
+    }
+
     private File resolveDirectory(String outputDirectory) {
         if (StringUtils.isNotBlank(outputDirectory)) {
             return new File(outputDirectory);
         }
-        File downloads = new File(System.getProperty("user.home"), "Downloads");
+        File downloads = downloadsDirectory().toFile();
         if (downloads.exists() || downloads.mkdirs()) {
             return downloads;
         }
-        return new File(ConfigUtils.getEnvBasePath(), "artifacts");
+        return internalArtifactsDirectory().toFile();
     }
 
     private String safeFileName(String fileName) {

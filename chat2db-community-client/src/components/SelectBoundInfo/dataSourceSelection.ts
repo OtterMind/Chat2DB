@@ -28,7 +28,6 @@ export function createCachedDataSourceSelection(boundInfo: CachedDataSourceSelec
   };
 }
 
-/** Object-tree utility entries are not executable databases or schemas. */
 export const filterBoundInfoChildren = <T extends { treeNodeType: TreeNodeType }>(
   nodes: T[], childType: TreeNodeType,
 ): T[] => nodes.filter((node) => node.treeNodeType === childType);

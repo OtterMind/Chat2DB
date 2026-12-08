@@ -1,6 +1,7 @@
 package ai.chat2db.community.storage.imports;
 
 import ai.chat2db.community.domain.api.model.imports.ImportTemplate;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -117,7 +118,6 @@ class FileImportTemplateStoreTest {
                 () -> assertEquals("{\"version\":1,\"name\":\"damaged\"",
                         Files.readString(damaged, StandardCharsets.UTF_8)),
                 () -> assertTrue(Files.exists(damaged)),
-                // A document without a name is not a template either.
                 () -> assertTrue(Files.exists(nameless))
         );
     }
@@ -192,7 +192,6 @@ class FileImportTemplateStoreTest {
 
         assertAll(
                 () -> assertEquals(Set.of("csv/a-b.json", "csv/a-b-2.json"), storedFileNames()),
-                // Saving the first template again keeps its own file; the colliding file is untouched.
                 () -> assertEquals("a-b", objectMapper.readTree(storageDirectory.resolve("csv/a-b-2.json").toFile())
                         .path("name").asText())
         );
@@ -227,7 +226,6 @@ class FileImportTemplateStoreTest {
                 () -> assertEquals(List.of("keep"), names(store.read()))
         );
 
-        // A document that cannot be read is still reachable by its sanitized file name.
         Path damaged = storageDirectory.resolve("json/broken-name.json");
         Files.writeString(damaged, "{\"version\":1,\"name\":\"broken-name\"", StandardCharsets.UTF_8);
         store.delete("broken-name", null);
@@ -268,7 +266,6 @@ class FileImportTemplateStoreTest {
                 () -> assertEquals(5, moved),
                 () -> assertEquals(Set.of("csv/e2e-csv-live.json", "json/e2e-json-live.json", "csv/root-csv.json",
                         "unknown.json", "damaged.json"), storedFileNames()),
-                // A document that carried no file type is filed under the type its options imply.
                 () -> assertEquals("CSV", objectMapper.readTree(storageDirectory.resolve("csv/root-csv.json").toFile())
                         .path("fileType").asText()),
                 () -> assertFalse(objectMapper.readTree(storageDirectory.resolve("unknown.json").toFile())
@@ -276,12 +273,10 @@ class FileImportTemplateStoreTest {
                 () -> assertEquals("{\"version\":1,\"name\":\"damaged\"",
                         Files.readString(storageDirectory.resolve("damaged.json"), StandardCharsets.UTF_8)),
                 () -> assertFalse(Files.exists(damaged)),
-                // The legacy directory itself stays, only its files moved away.
                 () -> assertTrue(Files.isDirectory(legacyDirectory)),
                 () -> assertEquals(Set.of(), legacyFileNames()),
                 () -> assertEquals(Set.of("csv/e2e-csv-live.json", "json/e2e-json-live.json", "root-csv.json",
                         "unknown.json", "damaged.json"), backupFileNames()),
-                // Nothing is left to move, so a later run is a no-op.
                 () -> assertEquals(0, store().migrateLegacyTemplates())
         );
     }
@@ -298,7 +293,6 @@ class FileImportTemplateStoreTest {
                 () -> assertTrue(Files.exists(legacy)),
                 () -> assertEquals("GBK", objectMapper.readTree(legacy.toFile())
                         .path("formatOptions").path("csvOptions").path("encoding").asText()),
-                // The skipped document still reaches the backup, so nothing is lost.
                 () -> assertEquals(Set.of("csv/kept.json"), backupFileNames())
         );
     }
@@ -347,13 +341,13 @@ class FileImportTemplateStoreTest {
         return Map.of("jsonOptions", Map.of("encoding", encoding, "structure", "ARRAY"));
     }
 
-    @SuppressWarnings("unchecked")
     private Map<String, Object> csvOptionsOf(List<ImportTemplate> templates, String name) {
         ImportTemplate template = templates.stream()
                 .filter(candidate -> name.equals(candidate.getName()))
                 .findFirst()
                 .orElseThrow();
-        return (Map<String, Object>) template.getFormatOptions().get("csvOptions");
+        return objectMapper.convertValue(template.getFormatOptions().get("csvOptions"),
+                new TypeReference<Map<String, Object>>() {});
     }
 
     private Path writeLegacy(String relative, Map<String, Object> document) throws IOException {

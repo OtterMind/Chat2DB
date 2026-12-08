@@ -41,7 +41,9 @@ import java.sql.ResultSet;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import ai.chat2db.community.domain.api.service.task.TaskExecutionContext;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -239,7 +241,6 @@ class ImportRowBatcherParallelTest {
         assertThrows(TaskExecutionException.class,
                 () -> new ai.chat2db.community.domain.core.impl.task.imports.excel.XLSXImporter().run(spec, contextFor(spec)));
 
-        // Batch-granular partial success, see CsvImportPipelineTest for the same expectation.
         assertEquals(List.of(1, 2), importedIds());
     }
 
@@ -290,6 +291,137 @@ class ImportRowBatcherParallelTest {
         assertEquals(3L, ImportCheckpoint.fromJson(storage.get(1L).orElseThrow().getCheckpointJson())
                         .processedRows(),
                 "the checkpoint counts the rejected row too");
+    }
+
+    @Test
+    void fastSkipPolicyCountsConversionRejectedRowsInCheckpointAndNeverDuplicatesOnResume() throws Exception {
+        try (Statement statement = connection.createStatement()) {
+            statement.execute("CREATE TABLE NO_PK_ROWS (ID INT, NAME VARCHAR(30000))");
+        }
+        String bigName = "a".repeat(25_000);
+        int totalValid = 180;
+        String[] lines = new String[totalValid + 1];
+        lines[0] = "1," + bigName;
+        lines[1] = "bad_int," + bigName;
+        for (int id = 2; id <= totalValid; id++) {
+            lines[id] = id + "," + bigName;
+        }
+        Path csv = writeCsv(lines);
+
+        ImportTaskSpec interrupted = csvSpec(csv);
+        interrupted.getTarget().setTableName("NO_PK_ROWS");
+        interrupted.setFailurePolicy("SKIP_ERROR_ROWS");
+        TaskExecutionContextImpl delegate = contextFor(interrupted);
+        java.util.concurrent.atomic.AtomicBoolean cancelled = new java.util.concurrent.atomic.AtomicBoolean(false);
+        TaskExecutionContext stopAfterFirstCheckpoint = new TaskExecutionContext() {
+            @Override
+            public Long taskId() {
+                return delegate.taskId();
+            }
+
+            @Override
+            public void reportProgress(int progress, String stage, String message) {
+                delegate.reportProgress(progress, stage, message);
+            }
+
+            @Override
+            public void logInfo(String code, String message) {
+                delegate.logInfo(code, message);
+            }
+
+            @Override
+            public void logInfo(String code, String message, Map<String, Object> details) {
+                delegate.logInfo(code, message, details);
+            }
+
+            @Override
+            public void logWarn(String code, String message, Map<String, Object> details) {
+                delegate.logWarn(code, message, details);
+            }
+
+            @Override
+            public void logError(String code, String message, Map<String, Object> details) {
+                delegate.logError(code, message, details);
+            }
+
+            @Override
+            public void checkCancelled() {
+                if (cancelled.get()) {
+                    throw new ai.chat2db.community.domain.api.model.task.TaskCancelledException();
+                }
+            }
+
+            @Override
+            public void registerCancelable(ai.chat2db.community.domain.api.service.task.TaskCancelable resource) {
+                delegate.registerCancelable(resource);
+            }
+
+            @Override
+            public void onStatementCreated(java.sql.Statement statement) {
+                delegate.onStatementCreated(statement);
+            }
+
+            @Override
+            public void onStatementClosed(java.sql.Statement statement) {
+                delegate.onStatementClosed(statement);
+            }
+
+            @Override
+            public ArtifactDraft createArtifact(String outputDirectory, String fileName, String mediaType) {
+                return delegate.createArtifact(outputDirectory, fileName, mediaType);
+            }
+
+            @Override
+            public ArtifactDraft createErrorArtifact(String outputDirectory, String fileName, String mediaType) {
+                return delegate.createErrorArtifact(outputDirectory, fileName, mediaType);
+            }
+
+            @Override
+            public void write(String content) {
+                delegate.write(content);
+            }
+
+            @Override
+            public void saveCheckpoint(String checkpointJson) {
+                delegate.saveCheckpoint(checkpointJson);
+                cancelled.set(true);
+            }
+        };
+
+        assertThrows(ai.chat2db.community.domain.api.model.task.TaskCancelledException.class,
+                () -> new CSVImporter().run(interrupted, stopAfterFirstCheckpoint));
+
+        long checkpointRows = ImportCheckpoint.fromJson(storage.get(1L).orElseThrow().getCheckpointJson()).processedRows();
+        assertTrue(checkpointRows > 0L && checkpointRows < totalValid + 1L,
+                "expected partial progress before resume, got " + checkpointRows);
+
+        ImportTaskSpec resumed = csvSpec(csv);
+        resumed.getTarget().setTableName("NO_PK_ROWS");
+        resumed.setFailurePolicy("SKIP_ERROR_ROWS");
+        resumed.setResumeFromRow(checkpointRows);
+        new CSVImporter().run(resumed, contextFor(resumed));
+
+        List<Integer> ids = new ArrayList<>();
+        try (Statement statement = connection.createStatement();
+             ResultSet rows = statement.executeQuery("SELECT ID FROM NO_PK_ROWS ORDER BY ID")) {
+            while (rows.next()) {
+                ids.add(rows.getInt(1));
+            }
+        }
+        assertEquals(totalValid, ids.size(), "resumed PK-less table must have no missing or duplicate rows");
+        assertEquals(totalValid, ids.stream().distinct().count(), "no duplicates allowed on PK-less table");
+    }
+
+    @Test
+    void fastSkipPolicyCountsTrailingConversionRejectedRowsInCheckpoint() throws Exception {
+        ImportTaskSpec spec = csvSpec(writeCsv("1,ok", "bad_int,rejected", "also_bad,rejected"));
+        spec.setFailurePolicy("SKIP_ERROR_ROWS");
+        TaskExecutionContextImpl context = contextFor(spec);
+
+        new CSVImporter().run(spec, context);
+
+        assertEquals(List.of(1), importedIds());
+        assertEquals(3L, ImportCheckpoint.fromJson(storage.get(1L).orElseThrow().getCheckpointJson()).processedRows());
     }
 
     /**

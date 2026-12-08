@@ -131,7 +131,6 @@ class ImportFileReadEventOrderTest {
             statement.execute("INSERT INTO IMPORT_ROWS VALUES (1, 'original')");
         }
         RecordingContext context = new RecordingContext();
-        // Every row conflicts, so this test is independent of JDBC partial-batch commit behavior.
         Path input = Files.writeString(directory.resolve("duplicates.csv"),
                 "ID,NAME\n" + "1,duplicate\n".repeat(10));
         ImportTaskSpec spec = spec(input, "CSV", "STANDARD");

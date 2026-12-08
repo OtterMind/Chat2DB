@@ -5,9 +5,7 @@ import type { ImportExportDataBoundInfo } from '@/typings/importExport';
 export interface ExportFormValue {
   exportType: ImportExportFileType;
   containsHeader: boolean;
-  /** CSV only: the character set of the file; other formats ignore it. */
   encoding?: string;
-  /** CSV only: the field delimiter of the file; other formats ignore it. */
   delimiter?: string;
   fileUrl?: string;
 }
@@ -19,7 +17,6 @@ export const DEFAULT_EXPORT_FORM_VALUE: ExportFormValue = {
   delimiter: ',',
 };
 
-/** Maps the export wizard form value onto the request body the backend reads (ExportTaskSpec). */
 export const buildExportTaskParams = (
   boundInfo: ImportExportDataBoundInfo,
   formValue: ExportFormValue,
@@ -32,8 +29,6 @@ export const buildExportTaskParams = (
   taskType: ImportExportTaskType.TABLE_DATA_EXPORT,
   tableNames: [boundInfo.tableName],
   containsHeader: formValue.containsHeader,
-  // The backend only reads these for a CSV export; sending them elsewhere would claim options the
-  // other writers never use.
   ...(formValue.exportType === ImportExportFileType.CSV
     ? { encoding: formValue.encoding || 'UTF-8', delimiter: formValue.delimiter || ',' }
     : {}),

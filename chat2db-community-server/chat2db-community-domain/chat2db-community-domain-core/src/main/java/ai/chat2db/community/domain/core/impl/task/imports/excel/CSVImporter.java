@@ -37,7 +37,6 @@ public class CSVImporter extends BaseExcelImporter implements IImportStrategy {
                             listener.acceptRow(row, rowNumber);
                         }
                     }, context::checkCancelled);
-            // EOF is reached before finish submits the remaining, partially filled batch.
             context.logInfo(TaskEventCode.FILE_READ_COMPLETED.name(), "Import file read completed");
             listener.finish();
             checkpoints.flush();

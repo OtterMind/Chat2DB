@@ -36,11 +36,8 @@ public final class ImportRowSqlBuilder {
     private Map<String, Integer> mappedHeadMap;
     private List<TableColumn> tableColumns;
     private List<String> tableColumnList;
-    /** Source column index per target column, aligned with {@link #tableColumns}; -1 when unmapped. */
     private int[] sourceColumnIndexes = new int[0];
-    /** Column metadata is immutable during an import, so the value type is built once per column. */
     private final Map<TableColumn, DataType> columnDataTypes = new IdentityHashMap<>();
-    /** INSERT ... VALUES (?,?,?) with a fixed column list, built once and reused for every row. */
     private String insertTemplate;
 
     public ImportRowSqlBuilder(ImportTaskSpec spec, List<TableColumn> columns) {
@@ -52,7 +49,6 @@ public final class ImportRowSqlBuilder {
         this.valueOptions = valueOptions(spec);
     }
 
-    /** Each importer writes the options of its own format back to the spec before building rows. */
     private static ImportValueFormat valueOptions(ImportTaskSpec spec) {
         if (spec.getExcelOptions() != null) return spec.getExcelOptions().validate();
         if (spec.getJsonOptions() != null) return spec.getJsonOptions().validate();
@@ -80,16 +76,8 @@ public final class ImportRowSqlBuilder {
         return getInsertSql(getValueList(row, sourceRowNumber));
     }
 
-    /**
-     * Prepared-statement shape for this import: fixed column list with placeholders. Pair it with
-     * {@link #parametersCells(Map, long)} so the driver can rewrite a whole batch into one multi-row
-     * INSERT instead of sending one statement per row.
-     */
     public String insertTemplate() {
         if (insertTemplate == null) {
-            // The base shape always comes from the dialect SQL builder, so identifiers keep the
-            // dialect's own quoting (reserved words, mixed case on PostgreSQL); the duplicate policy
-            // only adds its prefix/suffix to that quoted statement.
             String base = sqlBuilder.dml().buildInsert(SingleInsertSqlRequest.builder()
                     .databaseName(connectInfo.getDatabaseName())
                     .schemaName(connectInfo.getSchemaName())
@@ -124,14 +112,11 @@ public final class ImportRowSqlBuilder {
         return name.append(spec.getTarget().getTableName()).toString();
     }
 
-    /**
-     * Builds the parameterized INSERT shape that skips rows the target table already contains.
-     *
-     * <p>The dialect decides the syntax, and an unsupported dialect is rejected instead of silently
-     * degrading to a plain INSERT that would fail the task on the first duplicate key.
-     *
-     * @throws TaskExecutionException when the dialect cannot express "skip existing rows"
-     */
+    public static boolean supportsIgnore(DatabaseTypeEnum databaseType) {
+        return databaseType != null
+                && (databaseType.isMysqlProtocolFamily() || databaseType == DatabaseTypeEnum.POSTGRESQL);
+    }
+
     static String ignoreVariant(String insertSql, DatabaseTypeEnum databaseType) {
         if (databaseType != null && databaseType.isMysqlProtocolFamily()) {
             return insertSql.replaceFirst("(?i)^INSERT\\s+", "INSERT IGNORE ");
@@ -145,14 +130,12 @@ public final class ImportRowSqlBuilder {
                                 databaseType == null ? "" : databaseType.name()}));
     }
 
-    /** Parameter values for {@link #insertTemplate()}, in column order. */
     public List<Object> parameters(Map<Integer, String> row, long sourceRowNumber) {
         Map<Integer, ImportCell> cells = new LinkedHashMap<>();
         row.forEach((index, value) -> cells.put(index, new ImportCell(value, true)));
         return parametersCells(cells, sourceRowNumber);
     }
 
-    /** Parameter values for {@link #insertTemplate()}, in column order. */
     public List<Object> parametersCells(Map<Integer, ImportCell> row, long sourceRowNumber) {
         List<Object> parameters = new ArrayList<>(tableColumns.size());
         for (int columnIndex = 0; columnIndex < tableColumns.size(); columnIndex++) {
@@ -164,10 +147,6 @@ public final class ImportRowSqlBuilder {
         return parameters;
     }
 
-    /**
-     * Raw cell values in parameter order. Used for the error artifact when a row is rejected before
-     * it could be converted, so the file still shows the original content.
-     */
     public List<Object> displayValuesCells(Map<Integer, ImportCell> row) {
         List<Object> values = new ArrayList<>(tableColumns.size());
         for (int columnIndex = 0; columnIndex < tableColumns.size(); columnIndex++) {
@@ -178,7 +157,6 @@ public final class ImportRowSqlBuilder {
         return values;
     }
 
-    /** Raw cell values in parameter order for a plain string row. */
     public List<Object> displayValues(Map<Integer, String> row) {
         Map<Integer, ImportCell> cells = new LinkedHashMap<>();
         row.forEach((index, value) -> cells.put(index, new ImportCell(value, true)));
@@ -190,7 +168,6 @@ public final class ImportRowSqlBuilder {
             return CsvImportValueNormalizer.jdbcParameter(value, column);
         } catch (RuntimeException e) {
             if (e instanceof BusinessException) {
-                // normalize() already reported row, column and value with the right message key.
                 throw e;
             }
             String displayValue = value.length() > 80 ? value.substring(0, 80) + "..." : value;
@@ -288,7 +265,6 @@ public final class ImportRowSqlBuilder {
                 .build());
     }
 
-    /** Applies the format conversion and native-value rules shared by both output shapes. */
     private String resolvedValue(ImportCell cell, TableColumn column, long sourceRowNumber) {
         String value = cell == null ? null : cell.display();
         if (value == null) {

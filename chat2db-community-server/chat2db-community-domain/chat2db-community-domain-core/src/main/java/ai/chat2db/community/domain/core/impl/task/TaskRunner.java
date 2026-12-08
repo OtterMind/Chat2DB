@@ -45,13 +45,8 @@ final class TaskRunner<S extends TaskSpec> implements Runnable {
 
     private final TaskExtensionManager taskExtensionManager;
 
-    /**
-     * The run's context, kept so every terminal path can reach the error artifact a failed or
-     * cancelled import staged. One runner serves one run, so the field is assigned once.
-     */
     private TaskExecutionContextImpl executionContext;
 
-    /** Set once the rejected-rows file is published, so a re-entered terminal path cannot retry it. */
     private boolean errorArtifactPublished;
 
     TaskRunner(TaskSubmission<S> submission, RunningTask runningTask, RunningTaskRegistry runningTaskRegistry,
@@ -274,9 +269,6 @@ final class TaskRunner<S extends TaskSpec> implements Runnable {
     private void completeCancelledLocked(ArtifactDraft draft) {
         publishErrorArtifact();
         artifactService.deleteDraft(draft);
-        // A cancelled task must not stay RUNNING. The compare-and-set is intentionally best effort:
-        // when the cancellation already moved the task to CANCELLED, or an application-exit path
-        // recorded FAILED first, the expected status no longer matches and the terminal status wins.
         Date now = new Date();
         taskStorage.compareAndSetStatus(submission.taskId(), TaskStatus.RUNNING.name(),
                 TaskStatus.CANCELLED.name(),
@@ -289,18 +281,6 @@ final class TaskRunner<S extends TaskSpec> implements Runnable {
                 lifecycleEvent(TaskEventCode.TASK_CANCELLED.name(), TaskEventLevel.INFO.name(), "Task cancelled"));
     }
 
-    /**
-     * Publishes the rejected-rows file of the run and attaches it to the task.
-     *
-     * <p>A resumable import keeps the file on failure and cancellation: it is the evidence of what
-     * the run did not store, and the follow-up resume relies on the same task record. A task that
-     * cannot be continued keeps the historical cleanup instead. The file is registered under its own
-     * event code, so the interrupted-artifact cleanup - which only follows the primary artifact's
-     * events - never deletes it.
-     *
-     * <p>Publishing is best effort: the terminal status and the error code of the task are worth
-     * more than the file, so a failure here is logged instead of replacing the task result.
-     */
     private void publishErrorArtifact() {
         ArtifactDraft errorDraft = executionContext == null ? null : executionContext.errorArtifactDraft();
         if (errorDraft == null || errorArtifactPublished) {

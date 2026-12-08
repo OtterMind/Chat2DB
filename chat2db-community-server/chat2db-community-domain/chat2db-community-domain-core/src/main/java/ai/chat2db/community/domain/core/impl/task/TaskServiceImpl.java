@@ -1,5 +1,6 @@
 package ai.chat2db.community.domain.core.impl.task;
 
+import ai.chat2db.community.domain.api.enums.parser.DatabaseTypeEnum;
 import ai.chat2db.community.domain.api.model.PageResponse;
 import ai.chat2db.community.domain.api.model.request.runtime.DbConnectionContextRequest;
 import ai.chat2db.community.domain.api.model.storage.WorkspaceDataSource;
@@ -19,12 +20,14 @@ import ai.chat2db.community.domain.api.model.task.TaskStage;
 import ai.chat2db.community.domain.api.model.task.TaskStatus;
 import ai.chat2db.community.domain.api.model.task.TaskTargetSnapshot;
 import ai.chat2db.community.domain.api.service.db.IDbWorkspaceDataSourceService;
+import ai.chat2db.community.domain.api.service.file.IImportFileStagingService;
 import ai.chat2db.community.domain.api.service.task.TaskDeletionService;
 import ai.chat2db.community.domain.api.service.task.TaskService;
 import ai.chat2db.community.domain.api.service.task.TaskStorage;
 import ai.chat2db.community.domain.core.converter.ConnectionContextConverter;
 import ai.chat2db.community.domain.core.impl.task.imports.ImportCheckpoint;
 import ai.chat2db.community.domain.core.impl.task.imports.ImportResumability;
+import ai.chat2db.community.domain.core.impl.task.imports.ImportRowSqlBuilder;
 import com.alibaba.fastjson2.JSON;
 import ai.chat2db.community.tools.exception.BusinessException;
 import ai.chat2db.community.tools.exception.DataNotFoundException;
@@ -34,6 +37,7 @@ import ai.chat2db.spi.model.datasource.ConnectInfo;
 import ai.chat2db.spi.sql.Chat2DBContext;
 import jakarta.annotation.PostConstruct;
 import org.apache.commons.lang3.StringUtils;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.io.File;
@@ -54,14 +58,26 @@ public class TaskServiceImpl implements TaskService {
 
     private final ConnectionContextConverter connectionContextConverter;
 
+    private final IImportFileStagingService importFileStagingService;
+
     public TaskServiceImpl(TaskStorage taskStorage, LocalTaskManager localTaskManager,
             TaskDeletionService deletionService, IDbWorkspaceDataSourceService workspaceDataSourceService,
             ConnectionContextConverter connectionContextConverter) {
+        this(taskStorage, localTaskManager, deletionService, workspaceDataSourceService,
+                connectionContextConverter, null);
+    }
+
+    @Autowired
+    public TaskServiceImpl(TaskStorage taskStorage, LocalTaskManager localTaskManager,
+            TaskDeletionService deletionService, IDbWorkspaceDataSourceService workspaceDataSourceService,
+            ConnectionContextConverter connectionContextConverter,
+            IImportFileStagingService importFileStagingService) {
         this.taskStorage = taskStorage;
         this.localTaskManager = localTaskManager;
         this.deletionService = deletionService;
         this.workspaceDataSourceService = workspaceDataSourceService;
         this.connectionContextConverter = connectionContextConverter;
+        this.importFileStagingService = importFileStagingService;
     }
 
     @PostConstruct
@@ -79,11 +95,6 @@ public class TaskServiceImpl implements TaskService {
         return submit(spec);
     }
 
-    /**
-     * Continues an owned import as a new task. The source task keeps its status, its checkpoint and
-     * its error file; only its stored spec and checkpoint are read, so a failed or cancelled task
-     * stays exactly as the user saw it.
-     */
     @Override
     public Long resumeImport(Long taskId) {
         Task source = taskStorage.get(taskId).orElse(null);
@@ -91,15 +102,18 @@ public class TaskServiceImpl implements TaskService {
             throw new DataNotFoundException();
         }
         ImportTaskSpec spec = resumedSpec(source.getSpecJson(), source.getCheckpointJson());
+        if (StringUtils.isNotBlank(spec.getImportFileId()) && importFileStagingService != null) {
+            importFileStagingService.claimForTask(spec.getImportFileId());
+        }
+        ConnectInfo connectInfo = resolveConnection(spec.getTarget());
+        DatabaseTypeEnum databaseType = DatabaseTypeEnum.from(connectInfo.getDbType());
+        applyResumeDuplicatePolicy(spec, databaseType);
         spec.setResumeRootTaskId(spec.getResumeRootTaskId() == null ? source.getId() : spec.getResumeRootTaskId());
         spec.setResumeParentTaskId(source.getId());
         spec.setResumeAttempt(spec.getResumeAttempt() == null ? 1 : spec.getResumeAttempt() + 1);
         spec.setResumeRootTaskName(StringUtils.defaultIfBlank(spec.getResumeRootTaskName(), source.getName()));
         spec.setTaskName(StringUtils.defaultIfBlank(spec.getResumeRootTaskName(), spec.getTaskType()));
-        // A resume request carries only the task id, so unlike a normal import request nothing has
-        // bound the connection of the original target. Resolving it here keeps the resumed run on
-        // the same database instead of submitting a task that executes without a context.
-        return submit(spec, resolveConnection(spec.getTarget()));
+        return submit(spec, connectInfo);
     }
 
     /**
@@ -133,6 +147,10 @@ public class TaskServiceImpl implements TaskService {
      * @throws BusinessException with the {@code task.resume.*} code of the missing or unusable input
      */
     static ImportTaskSpec resumedSpec(String specJson, String checkpointJson) {
+        return resumedSpec(specJson, checkpointJson, null);
+    }
+
+    static ImportTaskSpec resumedSpec(String specJson, String checkpointJson, DatabaseTypeEnum databaseType) {
         if (StringUtils.isBlank(specJson)) {
             throw new BusinessException("task.resume.missingSpec");
         }
@@ -158,18 +176,24 @@ public class TaskServiceImpl implements TaskService {
         } catch (IllegalArgumentException e) {
             throw new BusinessException("task.resume.invalidCheckpoint", null, e);
         }
-        // Rows are skipped by position, so the resumed run continues after the rows the checkpoint
-        // already stored. The row numbers come from the source file and are unaffected by the skip.
         spec.setResumeFromRow(checkpoint.processedRows());
-        // Parallel workers may have committed batches beyond the contiguous checkpoint before the
-        // original run stopped. The resumed run re-reads that overlap, so it must skip rows that
-        // already exist instead of failing on the first one. A serial run's checkpoint is exact, so
-        // its duplicate policy stays untouched. The checkpoint's conflictPolicy records what the
-        // original run used, not what a continuation needs.
-        if (TaskExecutionMode.isFast(spec.getMode())) {
+        if (TaskExecutionMode.isFast(spec.getMode()) && ImportRowSqlBuilder.supportsIgnore(databaseType)) {
             spec.setDuplicatePolicy(ImportDuplicatePolicy.IGNORE.name());
         }
         return spec;
+    }
+
+    private static void applyResumeDuplicatePolicy(ImportTaskSpec spec, DatabaseTypeEnum databaseType) {
+        if (TaskExecutionMode.isFast(spec.getMode()) && ImportRowSqlBuilder.supportsIgnore(databaseType)) {
+            spec.setDuplicatePolicy(ImportDuplicatePolicy.IGNORE.name());
+            return;
+        }
+        if (ImportResumability.duplicatePolicy(spec) == ImportDuplicatePolicy.IGNORE
+                && !ImportRowSqlBuilder.supportsIgnore(databaseType)) {
+            throw new BusinessException("import.duplicate.policyUnsupported",
+                    new Object[]{ImportDuplicatePolicy.IGNORE.name(),
+                            databaseType == null ? "" : databaseType.name()});
+        }
     }
 
     @Override
@@ -256,10 +280,6 @@ public class TaskServiceImpl implements TaskService {
                 .fileUri(file.toURI().toString()).build();
     }
 
-    /**
-     * Resolves the rejected-rows file of a task. Unlike the main artifact this is also available for
-     * failed and cancelled tasks, because the whole point of the file is to explain a failure.
-     */
     @Override
     public TaskDownload resolveErrorArtifact(Long taskId) {
         Task task = get(taskId);
@@ -274,15 +294,10 @@ public class TaskServiceImpl implements TaskService {
                 .fileUri(file.toURI().toString()).build();
     }
 
-    /** Submits with the connection bound by the current request, the way import and export work. */
     private <S extends TaskSpec> Long submit(S spec) {
         return submit(spec, Chat2DBContext.getConnectInfo());
     }
 
-    /**
-     * Submits with an explicit connection. A caller that does not run inside a bound connection
-     * scope (resume) passes the connection it resolved itself.
-     */
     private <S extends TaskSpec> Long submit(S spec, ConnectInfo connectInfo) {
         localTaskManager.validate(spec);
         if (spec.getTarget() == null) {
@@ -294,9 +309,6 @@ public class TaskServiceImpl implements TaskService {
                 .type(spec.getTaskType())
                 .name(StringUtils.defaultIfBlank(spec.getTaskName(), spec.getTaskType()))
                 .target(spec.getTarget())
-                // The business parameters of the task, kept so the task can be re-created with the
-                // same configuration (history reuse and resume). Credentials live in ConnectInfo and
-                // are deliberately not part of a spec.
                 .specJson(specJson(spec))
                 .userId(owner.userId())
                 .organizationId(owner.organizationId())
@@ -316,7 +328,6 @@ public class TaskServiceImpl implements TaskService {
         try {
             return JSON.toJSONString(spec);
         } catch (RuntimeException e) {
-            // A task without a reusable spec still runs; only resume and history reuse are lost.
             return null;
         }
     }

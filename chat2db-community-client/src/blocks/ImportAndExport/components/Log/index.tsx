@@ -280,8 +280,6 @@ const Log = (props: IProps) => {
     taskDetails.status === ImportExportTaskStatus.SUCCESS
       ? 100
       : Math.min(100, Math.max(0, Number(taskDetails.progress) || 0));
-  // Structured counters win; legacy tasks fall back to the import checkpoint and timestamps.
-  // Nothing is scraped out of the log text.
   const progressSummary = buildTaskProgressSummary({
     processedRows: taskDetails.processedRows,
     totalRows: taskDetails.totalRows,

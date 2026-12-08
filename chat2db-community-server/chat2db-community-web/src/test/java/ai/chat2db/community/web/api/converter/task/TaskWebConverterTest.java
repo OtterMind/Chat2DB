@@ -61,7 +61,6 @@ class TaskWebConverterTest {
         request.setTaskType(TaskType.TABLE_DATA_EXPORT.name());
         request.setTableNames(List.of("param_types"));
 
-        // Nothing requested: the historical defaults are written into the spec.
         ExportTaskSpec defaults = converter.exportRequest2spec(request);
         assertEquals("UTF-8", defaults.getEncoding());
         assertEquals(",", defaults.getDelimiter());
@@ -72,7 +71,6 @@ class TaskWebConverterTest {
         assertEquals("GBK", explicit.getEncoding());
         assertEquals(";", explicit.getDelimiter());
 
-        // A non CSV export must not claim CSV options it never uses.
         request.setFormat("XLSX");
         ExportTaskSpec excel = converter.exportRequest2spec(request);
         assertNull(excel.getEncoding());

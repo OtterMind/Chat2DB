@@ -1,17 +1,8 @@
 import { ImportExportTaskStatus, ImportExportTaskType } from '@/constants/importExport';
 import type { ImportExportTaskDetails } from '@/typings/importExport';
 
-/**
- * Task artifacts, resume eligibility, and the progress numbers of a task.
- *
- * The progress line must not be scraped out of the log text: the row counter comes from the
- * structured import checkpoint the backend persists (`processedRows`), and the rate is derived
- * from that counter and the persisted timestamps.
- */
-
 const hasText = (value?: string | null): boolean => typeof value === 'string' && value.trim() !== '';
 
-/** Web download endpoints; the desktop build reveals the local artifact path instead. */
 export const buildTaskArtifactUrl = (taskId: number): string => `/api/tasks/artifact?taskId=${taskId}`;
 export const buildTaskErrorArtifactUrl = (taskId: number): string =>
   `/api/tasks/error-artifact?taskId=${taskId}`;
@@ -19,7 +10,6 @@ export const buildTaskErrorArtifactUrl = (taskId: number): string =>
 export const isImportTaskType = (type?: ImportExportTaskType | string | null): boolean =>
   type === ImportExportTaskType.DATA_FILE_IMPORT || type === ImportExportTaskType.SQL_FILE_IMPORT;
 
-/** Only a stopped import that stored both its spec and its checkpoint can continue where it stopped. */
 export const canResumeTask = (
   task: Pick<ImportExportTaskDetails, 'type' | 'status' | 'specJson' | 'checkpointJson'>,
 ): boolean =>
@@ -28,12 +18,10 @@ export const canResumeTask = (
   hasText(task.specJson) &&
   hasText(task.checkpointJson);
 
-/** The rejected-rows file is offered exactly when the task published one. */
 export const canDownloadErrorArtifact = (
   task: Pick<ImportExportTaskDetails, 'errorArtifactId'>,
 ): boolean => hasText(task.errorArtifactId);
 
-/** Reads the structured row counter of the import checkpoint; null when there is none. */
 export const parseProcessedRows = (checkpointJson?: string | null): number | null => {
   if (!hasText(checkpointJson)) {
     return null;
@@ -61,15 +49,10 @@ const isCount = (value: unknown): value is number =>
 export interface TaskProgressSummary {
   processedRows: number;
   totalRows: number | null;
-  /** Null while the elapsed time is unknown or too short to be meaningful. */
   rowsPerSecond: number | null;
   etaSeconds: number | null;
 }
 
-/**
- * Builds the one-line progress summary of a task. Structured backend fields win; legacy tasks fall
- * back to the persisted import checkpoint and the timestamps.
- */
 export const buildTaskProgressSummary = (input: {
   processedRows?: number | null;
   totalRows?: number | null;
@@ -108,11 +91,9 @@ export const buildTaskProgressSummary = (input: {
   return { processedRows, totalRows, rowsPerSecond, etaSeconds };
 };
 
-/** One decimal below ten rows per second, none above it: "3.2 rows/s" but "120 rows/s". */
 export const formatRowsPerSecond = (rowsPerSecond: number): string =>
   rowsPerSecond >= 10 ? String(Math.round(rowsPerSecond)) : rowsPerSecond.toFixed(1);
 
-/** Compact remaining time: "42s", "3m 5s", "2h 10m". */
 export const formatEta = (seconds: number): string => {
   const total = Math.max(0, Math.round(seconds));
   if (total < 60) {

@@ -40,6 +40,12 @@ public final class TaskConstants {
 
     public static final String ARTIFACT_TARGET_PATH_DETAIL_KEY = "targetPath";
 
+    public static final String ARTIFACT_KIND_DETAIL_KEY = "artifactKind";
+
+    public static final String PRIMARY_ARTIFACT_KIND = "PRIMARY";
+
+    public static final String ERROR_ARTIFACT_KIND = "ERROR";
+
     public static final String EXPORT_SCOPE_DETAIL_KEY = "scope";
 
     public static final String ERROR_CODE_DETAIL_KEY = "errorCode";

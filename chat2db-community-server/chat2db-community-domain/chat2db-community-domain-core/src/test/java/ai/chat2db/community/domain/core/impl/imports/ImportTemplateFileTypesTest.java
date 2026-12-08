@@ -51,11 +51,9 @@ class ImportTemplateFileTypesTest {
         conflicting.put("jsonOptions", Map.of("dataPath", "$"));
 
         assertAll(
-                // A recorded type wins even when the option group says something else.
                 () -> assertEquals("JSON", ImportTemplateFileTypes.resolve("JSON", csvOptions)),
                 () -> assertEquals("CSV", ImportTemplateFileTypes.resolve(null, csvOptions)),
                 () -> assertEquals("CSV", ImportTemplateFileTypes.resolve("no-such-type", csvOptions)),
-                // Several option groups resolve in the documented order instead of failing.
                 () -> assertEquals("CSV", ImportTemplateFileTypes.resolve(null, conflicting)),
                 () -> assertNull(ImportTemplateFileTypes.resolve(null, Map.of("columnMappings", Map.of())))
         );

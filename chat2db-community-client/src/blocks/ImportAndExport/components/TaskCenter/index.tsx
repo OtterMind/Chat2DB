@@ -190,8 +190,6 @@ export default memo<TaskCenterProps>(({ headerLeading }) => {
     });
   };
 
-  // "New from this configuration": restores the saved snapshot into the wizard. A task without one
-  // cannot be reused, and a damaged snapshot is reported instead of opening an empty wizard.
   const handleReuseTask = (task: ImportExportTaskDetails) => {
     const result = reuseTaskConfiguration(task);
     if (!result.ok) {

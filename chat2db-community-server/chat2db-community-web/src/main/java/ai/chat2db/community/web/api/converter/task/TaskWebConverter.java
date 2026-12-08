@@ -32,8 +32,6 @@ public class TaskWebConverter {
         if (TaskType.SQL_EXPORT.name().equals(taskType)) {
             format = TaskFileFormat.SQL.name();
         }
-        // CSV output options only exist for a CSV export; other formats keep them null so their spec
-        // cannot claim a character set the writer never uses.
         ExportCsvOptions csvOptions = TaskFileFormat.CSV.name().equals(format)
                 ? ExportCsvOptions.of(request.getEncoding(), request.getDelimiter()) : null;
         return ExportTaskSpec.builder()
@@ -86,10 +84,6 @@ public class TaskWebConverter {
                 .build();
     }
 
-    /**
-     * Resolves the duplicate policy of a request; an absent value keeps the documented default and
-     * an unknown value is rejected instead of silently falling back to it.
-     */
     private String duplicatePolicy(String requested) {
         try {
             return ImportDuplicatePolicy.from(requested).name();
@@ -98,7 +92,6 @@ public class TaskWebConverter {
         }
     }
 
-    /** Resolves the failure policy of a request with the same rules as the duplicate policy. */
     private String failurePolicy(String requested) {
         try {
             return ImportFailurePolicy.from(requested).name();

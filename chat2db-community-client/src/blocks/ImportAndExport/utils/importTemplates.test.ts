@@ -29,7 +29,6 @@ const buildTemplate = (name: string, extra: Partial<ImportTemplate> = {}): Impor
   ...extra,
 });
 
-/** The templates are global, so the stub never looks at a data source, database, or table. */
 const createStore = (seed: ImportTemplate[] = []) => {
   const state = {
     templates: [...seed],
@@ -149,15 +148,11 @@ test('reads the recorded file type and infers the one of a legacy preset', () =>
 
   assert.deepEqual(
     described([
-      // A stored preset names its type, whatever case the document used.
       { name: 'typed-json', fileType: 'json', formatOptions: jsonOptions() },
-      // A legacy preset reports the type its option group belongs to.
       { name: 'legacy-csv', formatOptions: csvOptions(';', 2) },
       { name: 'legacy-json', formatOptions: jsonOptions('$.data') },
       { name: 'legacy-excel', formatOptions: { excelOptions: { sheetIndex: 1 } } },
-      // The recorded type wins over the option group it was stored with.
       { name: 'typed-wins', fileType: 'CSV', formatOptions: jsonOptions() },
-      // A type the wizard cannot import falls back to the option group.
       { name: 'unsupported-type', fileType: 'SQL', formatOptions: csvOptions(',') },
     ]),
     [
@@ -189,7 +184,6 @@ test('offers only the presets of the file type in use', () => {
       fileType: ImportExportFileType.XLSX,
       formatOptions: { excelOptions: { sheetIndex: 1 } },
     }),
-    // A preset whose type nothing could attribute stays applicable instead of being lost.
     { name: 'unknown-type-preset', createdAt: 1, formatOptions: csvOptions(',') },
   ];
   const names = (fileType?: string) =>

@@ -24,10 +24,6 @@ import java.util.Map;
 @Slf4j
 public abstract class BaseImporter implements IImportStrategy {
 
-    /**
-     * Rows buffered before one JDBC batch is executed. Aligned with the spreadsheet importer so
-     * every non-parallel import path flushes at the same cadence.
-     */
     public static final int BATCH_SIZE = 1000;
 
     @Override
@@ -55,18 +51,9 @@ public abstract class BaseImporter implements IImportStrategy {
     }
 
 
-    /**
-     * Reads the source and finishes its writes. Implementations report FILE_READ_COMPLETED at the
-     * reader boundary, before flushing any tail batch or waiting for outstanding parallel writes.
-     * Full batches may already have been written while the reader was producing rows.
-     */
     protected abstract void doImportData(ImportTaskSpec spec, TaskExecutionContext context,
             List<TableColumn> tableColumns);
 
-    /**
-     * Rejects an unusable policy before any row is read. A bad value must not surface as a batch
-     * failure halfway through the file, and it must never fall back to the default silently.
-     */
     private static void validatePolicies(ImportTaskSpec spec) {
         try {
             ImportFailurePolicy.from(spec.getFailurePolicy());
@@ -76,10 +63,6 @@ public abstract class BaseImporter implements IImportStrategy {
         }
     }
 
-    /**
-     * Tells the log that a resumed task continues after an already stored prefix. Skipping is
-     * positional, so the events state the precondition that makes the row numbers meaningful.
-     */
     private static void logResume(ImportTaskSpec spec, TaskExecutionContext context) {
         long resumeFromRow = ImportResumability.resumeOffset(spec);
         if (resumeFromRow <= 0L) {

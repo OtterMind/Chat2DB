@@ -6,10 +6,6 @@ interface Props {
   fillHeight?: boolean;
 }
 
-/**
- * Stacked option groups of the import format step: every group is always visible, so the wizard
- * shows what it will parse without hiding the advanced options behind a collapse.
- */
 export default function OptionsSections({ items, fillHeight = false }: Props) {
   const { styles, cx } = useStyles();
   return (

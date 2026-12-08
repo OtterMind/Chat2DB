@@ -145,7 +145,6 @@ test('keeps the next button on the format step clickable after a failed preview'
     true,
     'a failed preview must not lock the wizard',
   );
-  // The other steps keep the gate unchanged.
   assert.equal(canPressImportWizardNext(0, state()), false);
   assert.equal(canPressImportWizardNext(0, state({ fileSelected: true })), true);
   assert.equal(canPressImportWizardNext(2, state()), true);

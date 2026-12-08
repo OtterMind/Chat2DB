@@ -24,7 +24,6 @@ public final class ExportCsvOptions {
 
     private static final char QUOTE = '"';
 
-    /** Character sets the UI offers; anything else is rejected instead of silently accepted. */
     private static final List<String> SUPPORTED_ENCODINGS = List.of(
             "UTF-8", "GBK", "GB18030", "UTF-16LE", "UTF-16BE", "ISO-8859-1", "BIG5");
 

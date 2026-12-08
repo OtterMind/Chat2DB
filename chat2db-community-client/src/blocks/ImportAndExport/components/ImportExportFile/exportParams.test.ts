@@ -11,7 +11,6 @@ const boundInfo: ImportExportDataBoundInfo = {
   type: ImportExportType.EXPORT,
 };
 
-// The wizard can no longer hard-code containsHeader, otherwise the restored checkbox is a fake control.
 assert.equal(DEFAULT_EXPORT_FORM_VALUE.containsHeader, true);
 
 const withHeader = buildExportTaskParams(boundInfo, DEFAULT_EXPORT_FORM_VALUE, '/tmp/orders.csv');
@@ -23,7 +22,6 @@ assert.deepEqual(withHeader, {
   taskType: ImportExportTaskType.TABLE_DATA_EXPORT,
   tableNames: ['orders'],
   containsHeader: true,
-  // A CSV export always names its output options; the defaults match the backend defaults.
   encoding: 'UTF-8',
   delimiter: ',',
   exportPath: '/tmp/orders.csv',

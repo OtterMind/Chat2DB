@@ -12,15 +12,9 @@ import { isLatestTaskAttempt } from '@/blocks/ImportAndExport/utils/taskAttempts
 
 interface IProps {
   taskDetails?: ImportExportTaskDetails;
-  /** Called when a resume starts, so the dialog that owns this footer can close itself first. */
   onResumeStart?: () => void;
 }
 
-/**
- * Footer actions of a task: cancel while it runs, the exported file or the rejected-rows file once
- * it stopped, and resume for an import that stopped early. Shared by the progress dialog the wizard
- * opens and by the log dialog of the task center, so both offer the same entries.
- */
 export default function TaskLogActions({ taskDetails, onResumeStart }: IProps) {
   const { resumeTask, resumeContextHolder } = useTaskResume({ closeOwner: onResumeStart });
   const { cancelTask, cancellingTaskIds, taskList } = useImportExportStore((state) => ({

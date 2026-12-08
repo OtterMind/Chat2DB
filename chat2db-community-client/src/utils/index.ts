@@ -315,7 +315,7 @@ export async function copyToClipboardAsync(data: ClipboardData): Promise<boolean
       clearInternalClipboard();
       return true;
     } catch {
-      // Older embedded browsers may require the existing clipboard fallback.
+      return copyToClipboard(data);
     }
   }
   return copyToClipboard(data);

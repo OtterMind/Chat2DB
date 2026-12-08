@@ -294,8 +294,6 @@ class ParallelImportLifecycleTest {
             if (method.getName().equals("close")) closeCalls.incrementAndGet();
             try {
                 Object value = method.invoke(connection, args);
-                // The import write path uses a prepared statement shape (one template, many parameter
-                // rows), so both statement factories must be wrapped for the probes to see a batch.
                 return method.getName().equals("createStatement") || method.getName().equals("prepareStatement")
                         ? wrapStatement((Statement) value)
                         : value;
@@ -309,8 +307,6 @@ class ParallelImportLifecycleTest {
         Class<?> statementType = statement instanceof PreparedStatement ? PreparedStatement.class : Statement.class;
         return (Statement) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[]{statementType}, (proxy, method, args) -> {
             switch (method.getName()) {
-                // A plain statement batches SQL text; a prepared statement batches bound parameters and
-                // reports its payload through the setter calls that precede addBatch().
                 case "addBatch" -> {
                     rows.incrementAndGet();
                     if (args != null && args.length == 1 && args[0] instanceof String sql) {

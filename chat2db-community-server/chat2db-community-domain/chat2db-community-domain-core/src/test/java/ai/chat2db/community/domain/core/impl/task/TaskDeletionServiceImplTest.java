@@ -51,8 +51,6 @@ class TaskDeletionServiceImplTest {
         RecordingTaskStorage storage = storage(1L, artifact);
         try (var context = new AnnotationConfigApplicationContext()) {
             context.registerBean(TaskStorage.class, () -> storage);
-            // Deleting a task also releases its staged import file; this test only needs the
-            // dependency to exist, so the stub answers nothing and claims nothing.
             context.registerBean(IImportFileStagingService.class, () -> new IImportFileStagingService() {
                 @Override
                 public String stage(File file, String originalFileName) {
@@ -414,6 +412,57 @@ class TaskDeletionServiceImplTest {
         assertFalse(Files.exists(validArtifact));
     }
 
+    @Test
+    void deletionReleasesStagedImportFileOnlyWhenNoRemainingTaskReferencesIt() throws IOException {
+        Path stagingFile = Files.writeString(tempDirectory.resolve("staged.csv"), "id\n1\n");
+        String fileId = java.util.UUID.randomUUID().toString();
+        String specJson = JSON.toJSONString(Map.of("importFileId", fileId));
+        Task first = Task.builder().id(1L).status(TaskStatus.FAILED.name()).specJson(specJson).build();
+        Task second = Task.builder().id(2L).status(TaskStatus.FAILED.name()).specJson(specJson).build();
+        RecordingTaskStorage storage = new RecordingTaskStorage();
+        storage.tasks.put(1L, first);
+        storage.tasks.put(2L, second);
+
+        List<String> released = new java.util.ArrayList<>();
+        IImportFileStagingService staging = new IImportFileStagingService() {
+            @Override
+            public String stage(File file, String originalFileName) {
+                return null;
+            }
+
+            @Override
+            public File resolve(String id) {
+                return stagingFile.toFile();
+            }
+
+            @Override
+            public void claimForTask(String id) {
+            }
+
+            @Override
+            public void release(String id) {
+                released.add(id);
+                try {
+                    Files.deleteIfExists(stagingFile);
+                } catch (IOException e) {
+                    throw new java.io.UncheckedIOException(e);
+                }
+            }
+        };
+        TaskDeletionServiceImpl deletions = new TaskDeletionServiceImpl(
+                storage, new ArtifactServiceImpl(), staging, journalFile());
+
+        deletions.delete(first);
+        assertEquals(List.of(), released, "deleting attempt 1 must preserve staged upload used by attempt 2");
+        assertTrue(Files.exists(stagingFile));
+        assertTrue(storage.get(1L).isEmpty());
+
+        deletions.delete(second);
+        assertEquals(List.of(fileId), released, "deleting the last referencing task releases the staged upload");
+        assertFalse(Files.exists(stagingFile));
+        assertTrue(storage.get(2L).isEmpty());
+    }
+
     private TaskServiceImpl tasks(RecordingTaskStorage storage) {
         return new TaskServiceImpl(storage, null,
                 new TaskDeletionServiceImpl(storage, new ArtifactServiceImpl(), null, journalFile()), null, null);
@@ -533,6 +582,11 @@ class TaskDeletionServiceImplTest {
         @Override
         public List<Task> listNonTerminalTasks() {
             throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public synchronized List<Task> listTasksForRecovery() {
+            return List.copyOf(tasks.values());
         }
     }
 }

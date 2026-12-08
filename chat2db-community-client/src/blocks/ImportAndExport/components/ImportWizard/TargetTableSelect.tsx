@@ -15,23 +15,13 @@ interface IProps {
   dataSourceId?: number;
   databaseName?: string;
   schemaName?: string;
-  /** Currently selected table; the wizard owns the value so a switch can reset the mapping. */
   value: string;
   disabled?: boolean;
   onChange: (tableName: string) => void;
 }
 
-/** Typing a table name is debounced so one keystroke does not become one request. */
 const SEARCH_DEBOUNCE_MS = 300;
 
-/**
- * Searchable picker for the import target table.
- *
- * The list comes from the same paged endpoint the object tree uses (`/api/rdb/table/list`), one
- * page at a time, so a database with hundreds of tables stays usable: the dropdown is virtualized,
- * scrolling loads the next page, and searching is done by the server instead of filtering an
- * incomplete client-side list.
- */
 export default function TargetTableSelect({
   dataSourceId,
   databaseName,
@@ -96,7 +86,6 @@ export default function TargetTableSelect({
     searchKeyRef.current = '';
     void requestPage(1, '');
     return () => {
-      // A response of a picker that is already gone must not set state.
       requestGenerationRef.current += 1;
       if (searchTimerRef.current) {
         clearTimeout(searchTimerRef.current);
@@ -123,8 +112,6 @@ export default function TargetTableSelect({
     void requestPage(pageNoRef.current + 1, searchKeyRef.current);
   };
 
-  // Closing the dropdown drops the search text, so reopening it has to show the full first page
-  // again instead of the filtered list of the previous search.
   const handleDropdownVisibleChange = (open: boolean) => {
     if (!open || !searchKeyRef.current) {
       return;

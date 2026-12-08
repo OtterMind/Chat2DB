@@ -29,7 +29,6 @@ const deferred = <T>() => {
 };
 const page = (data: ImportExportTaskDetails[], hasNextPage = false): TaskPage => ({ data, hasNextPage });
 const tasks = Array.from({ length: 30 }, (_, index): ImportExportTaskDetails => ({
-  // Ids and timestamps both descend with the array; the backend lists newest first by id.
   id: 30 - index,
   name: `task-${30 - index}`,
   type: ImportExportTaskType.QUERY_RESULT_EXPORT,

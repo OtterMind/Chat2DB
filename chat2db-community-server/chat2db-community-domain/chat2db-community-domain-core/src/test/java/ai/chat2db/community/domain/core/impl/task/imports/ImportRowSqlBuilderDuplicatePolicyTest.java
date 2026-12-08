@@ -16,14 +16,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/**
- * The parameterized INSERT shape per duplicate policy and dialect. An unsupported combination must
- * fail loudly: a silent fallback to a plain INSERT would turn every duplicate key into a task
- * failure the user did not ask for.
- */
 class ImportRowSqlBuilderDuplicatePolicyTest {
 
-    /** The dialect-quoted statement the SQL builder produces; the policy only reshapes it. */
     private static final String QUOTED_INSERT = "INSERT INTO shop.orders (ID,NAME) VALUES (?,?)";
 
     @Test
@@ -65,11 +59,9 @@ class ImportRowSqlBuilderDuplicatePolicyTest {
 
     @Test
     void keepsTheQuotedStatementAndItsPlaceholdersUntouched() {
-        // The policy must not re-render identifiers or placeholders: the dialect SQL builder did that.
         assertEquals("INSERT IGNORE INTO `order` (`select`,`NAME`) VALUES (?,?)",
                 ImportRowSqlBuilder.ignoreVariant(
                         "INSERT INTO `order` (`select`,`NAME`) VALUES (?,?)", DatabaseTypeEnum.MYSQL));
-        // A source without a mapped column keeps the shape the driver can reject clearly.
         assertEquals("INSERT IGNORE INTO t VALUES ()",
                 ImportRowSqlBuilder.ignoreVariant("INSERT INTO t VALUES ()", DatabaseTypeEnum.MYSQL));
     }

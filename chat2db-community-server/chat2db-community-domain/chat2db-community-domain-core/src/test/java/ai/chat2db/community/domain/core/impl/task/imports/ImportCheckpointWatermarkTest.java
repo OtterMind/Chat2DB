@@ -4,11 +4,6 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
-/**
- * The resumable position may only advance across batches that are committed without a gap: parallel
- * workers finish out of order, and continuing after a sum that skipped a running batch would skip its
- * rows forever.
- */
 class ImportCheckpointWatermarkTest {
 
     @Test

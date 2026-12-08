@@ -18,10 +18,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/**
- * Guards the two staging behaviours an end-to-end run broke: resolving a staged file whose state
- * directory is reached through a symlink, and reporting an over-sized upload as a size problem.
- */
 class ImportFileStagingServicePathTest {
 
     private String previousUserHome;
@@ -101,7 +97,6 @@ class ImportFileStagingServicePathTest {
         assertEquals(50L, failure.getArgs()[0]);
     }
 
-    /** The shipped locations, so the test covers the directory the product really writes to. */
     private ImportFileStagingService service() {
         FileImportStagingStore store = new FileImportStagingStore(new ObjectMapper(),
                 FileImportStagingStore.defaultRootDirectory(), FileImportStagingStore.defaultLegacyDirectory());

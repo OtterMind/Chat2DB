@@ -7,33 +7,8 @@ import type {
   ISqlImportOptions,
 } from '@/typings/importExport';
 
-/**
- * Pure mapping from a task's `specJson` back onto the import/export wizard.
- *
- * The backend stores the raw import/export parameter snapshot (the serialized import/export task
- * spec). The domain layout is the primary shape:
- *
- *   { "taskType": "DATA_FILE_IMPORT", "target": { "dataSourceId": 1, "databaseName": "db",
- *     "schemaName": "public", "tableName": "orders" }, "sourceFile": "/tmp/orders.csv",
- *     "displayFileName": "orders.csv", "format": "CSV", "sqlImportOptions": { "encoding": "UTF-8" },
- *     "csvOptions": { ... }, "columnMappings": [ ... ], "mode": "FAST", "duplicatePolicy": "INSERT" }
- *
- * The flat request layout (`dataSourceId`/`databaseName`/`tableName` next to `format`, plus
- * `tableNames` for exports) is accepted as a compatibility branch because the writer of
- * `specJson` lives in a separate change. Unknown fields are ignored on purpose: the wizard only
- * consumes the fields it owns, and the backend may add more.
- *
- * Everything here is pure — no store, no i18n call, no network — so the UI and the tests can both
- * use the structured result.
- */
-
-/** Why a task configuration cannot seed the wizard. */
 export type RestoreTaskSpecFailureReason = 'EMPTY_SPEC' | 'INVALID_JSON' | 'MISSING_TARGET' | 'UNSUPPORTED_SPEC';
 
-/**
- * Literal i18n keys: the UI calls i18n(key) directly, and the literal types make the i18n layer
- * type-check that every message exists in the locale modules.
- */
 export type RestoreFailureI18nKey =
   | 'workspace.task.reuse.unavailable'
   | 'workspace.task.reuse.invalidSpec'
@@ -49,18 +24,15 @@ export type RestoreNoticeI18nKey =
 export interface RestoreTaskSpecFailure {
   ok: false;
   reason: RestoreTaskSpecFailureReason;
-  /** i18n key for the user-facing explanation; the UI only calls i18n(key). */
   i18nKey: RestoreFailureI18nKey;
 }
 
-/** Extra information the wizard must show; the restored fields alone cannot carry it. */
 export interface RestoreNotice {
   code: 'SOURCE_FILE' | 'SOURCE_FILE_UNKNOWN' | 'FORMAT_OPTIONS' | 'IMPORT_POLICIES';
   i18nKey: RestoreNoticeI18nKey;
   params?: string[];
 }
 
-/** Wizard form fields the prefill can seed (a subset of the wizard's ExportFormValue). */
 export interface RestoredWizardFormValue {
   exportType?: ImportExportFileType;
   containsHeader?: boolean;
@@ -69,17 +41,10 @@ export interface RestoredWizardFormValue {
 
 export interface RestoredTaskSpec {
   type: ImportExportType;
-  /** Bound target; set through `setImportExportDataBoundInfo` to open the wizard. */
   boundInfo: ImportExportDataBoundInfo;
   formValue: RestoredWizardFormValue;
-  /** SQL import encoding, when the original task imported a .sql file. */
   sqlImportOptions?: ISqlImportOptions;
-  /**
-   * Execution-affecting policies of the original import. They have no wizard field, so the wizard
-   * re-sends them unchanged when the user starts the restored configuration.
-   */
   importPolicies?: { duplicatePolicy?: ImportDuplicatePolicy; failurePolicy?: ImportFailurePolicy };
-  /** Desktop export directory the user had chosen; never applied on web. */
   exportPath?: string;
   notices: RestoreNotice[];
 }
@@ -127,7 +92,6 @@ const fail = (reason: RestoreTaskSpecFailureReason): RestoreTaskSpecFailure => (
   i18nKey: RESTORE_FAILURE_I18N_KEYS[reason],
 });
 
-/** Cheap check for the task center: legacy tasks have no usable snapshot. */
 export const hasSavedTaskSpec = (task: Pick<ImportExportTaskDetails, 'specJson'>): boolean =>
   typeof task.specJson === 'string' && task.specJson.trim() !== '';
 
@@ -159,10 +123,6 @@ const sourceFileName = (sourceFile?: string): string | undefined => {
   return segments.length ? segments[segments.length - 1] : undefined;
 };
 
-/**
- * Maps a task onto wizard state, or explains why it cannot be reused.
- * Never throws: malformed snapshots come back as a structured failure.
- */
 export const parseTaskSpecForWizard = (
   task: Pick<ImportExportTaskDetails, 'type' | 'specJson' | 'target'>,
 ): RestoreTaskSpecResult => {
@@ -177,7 +137,6 @@ export const parseTaskSpecForWizard = (
   const spec = asRecord(parsed);
   if (!spec) return fail('INVALID_JSON');
 
-  // The snapshot is authoritative; the task row is the fallback when a field is absent.
   const taskType = firstString(spec.taskType, spec.type, task.type);
   const knownTaskTypes = [...IMPORT_TASK_TYPES, ...EXPORT_TASK_TYPES];
   if (!taskType || !knownTaskTypes.includes(taskType as ImportExportTaskType)) {
@@ -197,8 +156,6 @@ export const parseTaskSpecForWizard = (
 
   if (isImport) {
     if (taskType === ImportExportTaskType.SQL_FILE_IMPORT) {
-      // The wizard can only submit a SQL file import together with the source file; keep the format
-      // on the restored form so the SQL options panel is the one the user sees.
       return {
         ok: true,
         restore: {
@@ -224,7 +181,6 @@ export const parseTaskSpecForWizard = (
   }
 
   if (taskType !== ImportExportTaskType.TABLE_DATA_EXPORT) {
-    // Query-result and raw-SQL exports need a live result set or SQL text the wizard cannot hold.
     return fail('UNSUPPORTED_SPEC');
   }
 
@@ -263,8 +219,6 @@ const buildImportNotices = (spec: JsonRecord): RestoreNotice[] => {
       ? { code: 'SOURCE_FILE', i18nKey: 'workspace.importExport.restoredSourceFile', params: [fileName] }
       : { code: 'SOURCE_FILE_UNKNOWN', i18nKey: 'workspace.importExport.restoredSourceFileUnknown' },
   ];
-  // The wizard's preview step re-reads the delimiter, encoding, sheet, json path and column mapping
-  // from the selected file, so those options cannot be carried over.
   const hasFileDerivedOptions =
     asRecord(spec.csvOptions) ||
     asRecord(spec.excelOptions) ||

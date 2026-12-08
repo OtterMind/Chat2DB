@@ -36,4 +36,8 @@ public interface ArtifactService {
     void stageForDeletion(Path original, Path staged) throws IOException;
 
     boolean cleanupInterruptedArtifact(Long taskId, String temporaryPath, String publishedPath);
+
+    default boolean isInternalArtifact(String path) {
+        return false;
+    }
 }

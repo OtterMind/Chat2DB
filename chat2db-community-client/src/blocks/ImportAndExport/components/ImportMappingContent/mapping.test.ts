@@ -73,7 +73,6 @@ assert.equal(
   '请检查文件内容和格式设置',
 );
 
-// Desktop IPC omits null properties; both transports must mark a missing default as required.
 const required = { name: 'name', nullable: false, autoIncrement: false };
 const withDefault = { name: 'amount', nullable: false, autoIncrement: false, defaultValue: '99.00' };
 const emptyDefault = { name: 'label', nullable: false, autoIncrement: false, defaultValue: '' };

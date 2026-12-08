@@ -17,7 +17,6 @@ interface IProps {
 
 export interface RunSqlRef {
   getValues: () => ImportTaskParams | null;
-  /** Web picks stay in memory until submit; the desktop bridge only returns a path. */
   getSelectedFile: () => File | undefined;
 }
 

@@ -16,10 +16,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/**
- * Checkpoint semantics: the stored position counts committed batches only, follows every commit,
- * and never fails the import when the storage rejects the write.
- */
 class ImportCheckpointWriterTest {
 
     @Test

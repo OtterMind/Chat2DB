@@ -33,41 +33,16 @@ import java.util.concurrent.locks.ReentrantLock;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
-/**
- * File backed {@link IImportFileStagingStore}.
- * <p>
- * Layout: {@code <storage base path>/import-staging/<identifier>.<extension>} for the uploads,
- * {@code index-<pid>.json} for the claims of one running process, and a hidden temporary file while
- * an upload or an index is being written. The identifiers are random UUIDs and every process owns
- * its own index file, so two instances sharing one state directory never pick the same file name and
- * never mistake each other's live uploads for leftovers.
- * <p>
- * The claims live in the process index rather than in memory, so they survive a restart of the
- * bookkeeping even though the process does not: the next process reads the index of a process that
- * is gone, treats its claims as released, and removes the stale index. A claim of a process that is
- * still running is left alone.
- * <p>
- * The uploads of the location that predates the workspace storage directory - {@code
- * <state directory>/import-preview} with the same file names - are moved here on request of the
- * caller. Nothing is deleted by the migration: an upload that cannot be moved stays where it was, so
- * a failing migration never loses an upload.
- */
 @Slf4j
 @Component
 public class FileImportStagingStore implements IImportFileStagingStore {
 
-    /** Directory name pieces of the workspace storage location. */
     public static final String STORAGE_DIRECTORY_NAME = "storage";
 
     public static final String STAGING_DIRECTORY_NAME = "import-staging";
 
-    /** The directory uploads were written to before the workspace storage directory carried them. */
     public static final String LEGACY_DIRECTORY_NAME = "import-preview";
 
-    /**
-     * Every process writes its own index, so a claim of a process that is still running is
-     * recognisable and a claim of a process that is gone can be released.
-     */
     static final String INDEX_FILE_PREFIX = "index-";
 
     static final String INDEX_FILE_SUFFIX = ".json";
@@ -76,7 +51,6 @@ public class FileImportStagingStore implements IImportFileStagingStore {
 
     static final String TEMPORARY_FILE_SUFFIX = ".tmp";
 
-    /** The process whose index this store writes. */
     private final long ownPid;
 
     private final ObjectMapper objectMapper;
@@ -85,10 +59,8 @@ public class FileImportStagingStore implements IImportFileStagingStore {
 
     private final Path legacyDirectory;
 
-    /** When this process started writing its index; recorded so a stale index is recognisable. */
     private final long startedAt = System.currentTimeMillis();
 
-    /** Serialises the read-modify-write of the own index; two claims must not lose one another. */
     private final ReentrantLock indexLock = new ReentrantLock();
 
     @Autowired
@@ -96,7 +68,6 @@ public class FileImportStagingStore implements IImportFileStagingStore {
         this(objectMapper, defaultRootDirectory(), defaultLegacyDirectory());
     }
 
-    /** Test seam: the shipped locations are derived from the user home, tests pass their own. */
     public FileImportStagingStore(ObjectMapper objectMapper, Path rootDirectory, Path legacyDirectory) {
         this.objectMapper = objectMapper;
         this.rootDirectory = rootDirectory.toAbsolutePath().normalize();
@@ -104,12 +75,10 @@ public class FileImportStagingStore implements IImportFileStagingStore {
         this.ownPid = ProcessHandle.current().pid();
     }
 
-    /** The workspace storage location of the staged uploads. */
     public static Path defaultRootDirectory() {
         return Path.of(ConfigUtils.getEnvBasePath(), STORAGE_DIRECTORY_NAME, STAGING_DIRECTORY_NAME);
     }
 
-    /** The location uploads were written to before the workspace storage directory carried them. */
     public static Path defaultLegacyDirectory() {
         return Path.of(ConfigUtils.getBasePath(), LEGACY_DIRECTORY_NAME);
     }
@@ -133,8 +102,6 @@ public class FileImportStagingStore implements IImportFileStagingStore {
         Files.createDirectories(rootDirectory);
         String fileId = UUID.randomUUID().toString();
         Path target = resolveStagedFile(fileId, extension);
-        // The upload becomes visible under its own name in one step, so a crash during the copy
-        // cannot leave a truncated upload that the preview would read as a complete file.
         Path temporary = Files.createTempFile(rootDirectory, TEMPORARY_FILE_PREFIX, TEMPORARY_FILE_SUFFIX);
         try {
             Files.copy(source, temporary, StandardCopyOption.REPLACE_EXISTING);
@@ -171,8 +138,6 @@ public class FileImportStagingStore implements IImportFileStagingStore {
         } catch (IOException e) {
             throw new UncheckedIOException("Failed to delete the staged import file " + fileId, e);
         }
-        // A released upload must not stay claimed, otherwise the index keeps protecting a file that
-        // is no longer there.
         forgetClaim(fileId);
         return stored;
     }
@@ -192,11 +157,6 @@ public class FileImportStagingStore implements IImportFileStagingStore {
         }
     }
 
-    /**
-     * The claims in force right now: the ones of this process and the ones of every other process
-     * that is still running. A claim of a process that is gone is not in force, whatever its index
-     * file still says.
-     */
     @Override
     public Map<String, Instant> claims() {
         indexLock.lock();
@@ -216,10 +176,6 @@ public class FileImportStagingStore implements IImportFileStagingStore {
         }
     }
 
-    /**
-     * One pass over the legacy location: every stored upload moves to the staging directory, and an
-     * upload that cannot be moved stays where it was with a warning.
-     */
     @Override
     public int migrateLegacyFiles() {
         if (sameDirectory(legacyDirectory, rootDirectory) || !Files.isDirectory(legacyDirectory)) {
@@ -240,8 +196,6 @@ public class FileImportStagingStore implements IImportFileStagingStore {
         for (Path file : legacyFiles) {
             Path target = rootDirectory.resolve(file.getFileName().toString());
             if (Files.exists(target)) {
-                // Two different uploads never share an identifier, so this only happens when the same
-                // file was already stored here; the stored upload wins and nothing is lost.
                 log.warn("Keeping the legacy import staging file {} in {}: {} already exists", file,
                         legacyDirectory, target);
                 continue;
@@ -259,11 +213,6 @@ public class FileImportStagingStore implements IImportFileStagingStore {
         return moved;
     }
 
-    /**
-     * Releases what the processes that are gone left behind and writes the index of this process.
-     * Their uploads are not deleted: releasing the claim returns them to the unclaimed lifetime, so
-     * the cleanup policy of the caller decides when they go.
-     */
     void cleanupPreviousRun() {
         if (!Files.isDirectory(rootDirectory)) {
             return;
@@ -279,8 +228,6 @@ public class FileImportStagingStore implements IImportFileStagingStore {
             log.info("Released {} claim(s) of the process {} that is gone and removed its index {}", adopted,
                     pidOf(indexFile), indexFile);
         }
-        // The own index is written from scratch, so a leftover of an earlier run with the same pid
-        // can never keep a claim alive.
         indexLock.lock();
         try {
             writeOwnIndex(Map.of());
@@ -289,7 +236,6 @@ public class FileImportStagingStore implements IImportFileStagingStore {
         }
     }
 
-    /** Every stored upload in the staging directory, oldest first. */
     private List<StagedImportFile> readStagedFiles() {
         if (!Files.isDirectory(rootDirectory)) {
             return List.of();
@@ -305,11 +251,6 @@ public class FileImportStagingStore implements IImportFileStagingStore {
         return stored;
     }
 
-    /**
-     * One directory entry as a stored upload. Anything that is not a readable regular file inside the
-     * staging directory reads as empty, so a process index, a temporary file, and a link that leaves
-     * the directory are never handed out as an upload.
-     */
     private Optional<StagedImportFile> readStagedFile(Path entry, Map<String, Instant> claims) {
         Path fileName = entry.getFileName();
         if (fileName == null || !ImportStagingFiles.isStagedFileName(fileName.toString())) {
@@ -333,11 +274,6 @@ public class FileImportStagingStore implements IImportFileStagingStore {
         }
     }
 
-    /**
-     * Whether a resolved file really is a direct child of the staging directory. Two spellings of the
-     * same directory compare unequal when a path component is a symlink, so the file identity decides
-     * it. The resolved directory is expanded as well, because the resolved file always is.
-     */
     private boolean belongsToRoot(Path file) throws IOException {
         if (!Files.isDirectory(rootDirectory)) {
             return false;
@@ -347,7 +283,6 @@ public class FileImportStagingStore implements IImportFileStagingStore {
         return parent != null && (parent.equals(directory) || Files.isSameFile(parent, directory));
     }
 
-    /** Forgets one claim of this process; an upload nobody claims has to be readable as such. */
     private void forgetClaim(String fileId) {
         indexLock.lock();
         try {
@@ -368,7 +303,6 @@ public class FileImportStagingStore implements IImportFileStagingStore {
         return indexFile.getFileName().toString().equals(ownIndexFile().getFileName().toString());
     }
 
-    /** Every index file in the staging directory, own one included. */
     private List<Path> listIndexFiles() {
         if (!Files.isDirectory(rootDirectory)) {
             return List.of();
@@ -387,33 +321,25 @@ public class FileImportStagingStore implements IImportFileStagingStore {
         return fileName.startsWith(INDEX_FILE_PREFIX) && fileName.endsWith(INDEX_FILE_SUFFIX);
     }
 
-    /** @return whether the process that wrote this index is still running, so its claims are in force */
     private boolean hasLiveOwner(Path indexFile) {
         long pid = pidOf(indexFile);
         return pid > 0 && ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false);
     }
 
-    /** @return the pid an index file is named after, or {@code -1} when the name carries none */
     private long pidOf(Path indexFile) {
         String name = indexFile.getFileName().toString();
         String pid = name.substring(INDEX_FILE_PREFIX.length(), name.length() - INDEX_FILE_SUFFIX.length());
         try {
             return Long.parseLong(pid);
         } catch (NumberFormatException e) {
-            // A name this store never writes: it can only come from a process that is gone.
             return -1;
         }
     }
 
-    /** The claims this process recorded, or none when its index cannot be read. */
     private Map<String, Long> readOwnIndexClaims() {
         return readIndex(ownIndexFile()).map(ProcessIndex::claims).orElseGet(Map::of);
     }
 
-    /**
-     * Reads one index. A damaged index is reported and reads as absent: its claims are then treated
-     * as released, which is the direction that cannot keep an upload alive forever.
-     */
     private Optional<ProcessIndex> readIndex(Path indexFile) {
         try {
             String content = Files.readString(indexFile, StandardCharsets.UTF_8).trim();
@@ -428,11 +354,6 @@ public class FileImportStagingStore implements IImportFileStagingStore {
         }
     }
 
-    /**
-     * Rewrites this process's index atomically. The index is an optimisation for the claims of a
-     * process that is still running, so a failure only degrades the protection of its uploads and is
-     * reported to the caller instead of thrown.
-     */
     private boolean writeOwnIndex(Map<String, Long> claims) {
         Path indexFile = ownIndexFile();
         try {
@@ -469,7 +390,6 @@ public class FileImportStagingStore implements IImportFileStagingStore {
         }
     }
 
-    /** Moves one file in a single step; a filesystem without atomic rename falls back. */
     private void moveFile(Path source, Path target) throws IOException {
         try {
             Files.move(source, target, StandardCopyOption.ATOMIC_MOVE);
@@ -486,7 +406,6 @@ public class FileImportStagingStore implements IImportFileStagingStore {
         }
     }
 
-    /** Resolves one file name inside the staging directory and refuses to leave it. */
     Path resolveStagedFile(String fileId, String extension) {
         if (!ImportStagingFiles.isFileId(fileId) || !ImportStagingFiles.isAllowedExtension(extension)) {
             throw new IllegalArgumentException("Unsupported import staging file name: " + fileId + "." + extension);
@@ -498,7 +417,6 @@ public class FileImportStagingStore implements IImportFileStagingStore {
         return file;
     }
 
-    /** Every stored upload below the legacy location, in a stable order. */
     private List<Path> legacyStagingFiles() {
         try (Stream<Path> tree = Files.walk(legacyDirectory)) {
             return tree.filter(Files::isRegularFile)
@@ -514,10 +432,6 @@ public class FileImportStagingStore implements IImportFileStagingStore {
         }
     }
 
-    /**
-     * A crash during an upload leaves a temporary file that no other pass removes: it is not an
-     * upload, so the listing and the total budget never see it.
-     */
     private void deleteTemporaryFiles() {
         if (!Files.isDirectory(rootDirectory)) {
             return;
@@ -554,10 +468,6 @@ public class FileImportStagingStore implements IImportFileStagingStore {
         return first.toAbsolutePath().normalize().equals(second.toAbsolutePath().normalize());
     }
 
-    /**
-     * The claims of one process, as stored in its own {@code index-<pid>.json}: the process, when it
-     * started writing the index, and the uploads it claimed with the moment it claimed them.
-     */
     record ProcessIndex(long pid, long startedAt, Map<String, Long> claims) {
 
         ProcessIndex {

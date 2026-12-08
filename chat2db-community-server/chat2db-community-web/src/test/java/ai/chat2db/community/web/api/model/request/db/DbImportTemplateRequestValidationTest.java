@@ -46,9 +46,6 @@ class DbImportTemplateRequestValidationTest {
         DbImportTemplateSaveRequest request = saveRequest();
         request.setName("   ");
 
-        // Bean Validation only checks presence: the template service owns the blank, length, and
-        // format-option rules so it can answer with import.template.nameRequired / nameTooLong /
-        // formatOptionsRequired.
         assertTrue(validator.validate(request).isEmpty());
     }
 

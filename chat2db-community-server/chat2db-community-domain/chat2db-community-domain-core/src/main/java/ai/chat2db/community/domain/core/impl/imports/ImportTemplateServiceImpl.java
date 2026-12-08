@@ -20,30 +20,12 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
 
-/**
- * Global import format presets, kept by {@link IImportTemplateStore} as one JSON file per preset
- * under the workspace storage directory, so a template survives a browser change, a port change, and
- * a backend restart.
- *
- * The service owns the contract of the presets: a name is required, bounded, and has to leave a
- * usable file name; the option group is required; a preset belongs to exactly one file format, which
- * the document itself decides; and the list is ordered newest first, then by name. Where a template
- * is filed and how its file is written belongs to the store.
- *
- * The migration of the documents written before the workspace storage directory carried them runs
- * once per process - at startup and on the first read that finds it still pending. A failing
- * migration is only logged: it never fails a read and it never fails the application startup.
- *
- * Every access takes {@link #lock}: a save is a read-modify-write of the template directory and two
- * concurrent saves must not pick the same free file name.
- */
 @Service
 @Slf4j
 public class ImportTemplateServiceImpl implements IImportTemplateService {
 
     static final int STORAGE_VERSION = 1;
 
-    /** Mirrors the length of the wizard's template name field. */
     static final int MAX_NAME_LENGTH = 80;
 
     private static final String ERROR_NAME_REQUIRED = "import.template.nameRequired";
@@ -57,7 +39,6 @@ public class ImportTemplateServiceImpl implements IImportTemplateService {
 
     private final ReentrantLock lock = new ReentrantLock();
 
-    /** The legacy migration runs at most once per instance, whatever the entry point. */
     private final AtomicBoolean legacyMigrationDone = new AtomicBoolean();
 
     @Autowired
@@ -67,7 +48,6 @@ public class ImportTemplateServiceImpl implements IImportTemplateService {
         this.importTemplateConverter = importTemplateConverter;
     }
 
-    /** Templates written to the previous location are moved home as soon as the application starts. */
     @PostConstruct
     void migrateLegacyTemplatesOnStartup() {
         migrateLegacyTemplatesOnce();
@@ -96,7 +76,6 @@ public class ImportTemplateServiceImpl implements IImportTemplateService {
         try {
             migrateLegacyTemplatesOnce();
             ImportTemplate template = storableTemplate(importTemplate, name);
-            // The store decides the file name, so a name it cannot store is rejected here.
             if (importTemplateStore.sanitizedFileName(name) == null) {
                 throw new BusinessException(ERROR_NAME_REQUIRED);
             }
@@ -148,7 +127,6 @@ public class ImportTemplateServiceImpl implements IImportTemplateService {
         }
     }
 
-    /** Every stored preset of the requested file type, newest first and then by name. */
     private List<ImportTemplate> storedTemplates(String fileType) {
         List<ImportTemplate> templates = new ArrayList<>();
         try {
@@ -165,11 +143,6 @@ public class ImportTemplateServiceImpl implements IImportTemplateService {
         return templates;
     }
 
-    /**
-     * The preset as the rest of the application reads it: a document written by an older version is
-     * completed, and a document that records no usable file type reports the one its option group
-     * implies instead of losing its preset.
-     */
     private ImportTemplate readableTemplate(ImportTemplate template) {
         ImportTemplate readable = importTemplateConverter.toStoredTemplate(template, template.getName());
         readable.setVersion(template.getVersion() == null ? STORAGE_VERSION : template.getVersion());
@@ -199,13 +172,10 @@ public class ImportTemplateServiceImpl implements IImportTemplateService {
         stored.setVersion(STORAGE_VERSION);
         stored.setCreatedAt(importTemplate.getCreatedAt() == null
                 ? System.currentTimeMillis() : importTemplate.getCreatedAt());
-        // The caller names the file type; a caller that omits it still gets the type its option
-        // group implies, and only a template with neither stays in the root as an unknown type.
         stored.setFileType(ImportTemplateFileTypes.resolve(importTemplate.getFileType(), formatOptions));
         return stored;
     }
 
-    /** A store that cannot read or write a document fails the call with the storage error code. */
     private BusinessException storageFailure(UncheckedIOException failure) {
         Throwable cause = failure.getCause() == null ? failure : failure.getCause();
         return new BusinessException(ERROR_STORAGE_FAILED, new Object[]{cause.getMessage()}, cause);

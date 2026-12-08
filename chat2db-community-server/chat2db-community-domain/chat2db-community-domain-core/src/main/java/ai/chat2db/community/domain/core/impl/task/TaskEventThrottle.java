@@ -4,12 +4,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.function.LongSupplier;
 
-/**
- * Rate limits repeated task events that share an event code. A throttled event is dropped, not
- * delayed: the code stays part of the contract, but the event log receives at most one entry per
- * code and interval. Instances are safe to share between the threads that produce events for one
- * task.
- */
 public final class TaskEventThrottle {
 
     public static final long DEFAULT_MIN_INTERVAL_MILLIS = 1000L;
@@ -35,7 +29,6 @@ public final class TaskEventThrottle {
         this.nanoClock = nanoClock;
     }
 
-    /** Returns true when an event with this code may be emitted now. */
     public boolean tryAcquire(String code) {
         String key = code == null ? "" : code;
         while (true) {

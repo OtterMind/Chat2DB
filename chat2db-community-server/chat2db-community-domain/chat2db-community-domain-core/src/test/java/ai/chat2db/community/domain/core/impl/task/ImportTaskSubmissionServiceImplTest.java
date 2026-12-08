@@ -3,6 +3,7 @@ package ai.chat2db.community.domain.core.impl.task;
 import ai.chat2db.community.domain.api.model.task.ImportTaskSpec;
 import ai.chat2db.community.domain.api.service.file.IImportFileStagingService;
 import ai.chat2db.community.domain.api.service.task.TaskService;
+import ai.chat2db.community.tools.exception.BusinessException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -20,17 +21,32 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ImportTaskSubmissionServiceImplTest {
 
     @Test
-    void preservesDesktopSourceWhenNoStagedFileIdIsPresent() {
+    void preservesDesktopSourceWhenNoStagedFileIdIsPresent(@TempDir Path directory) throws Exception {
+        File desktopFile = Files.writeString(directory.resolve("users.json"), "[]").toFile();
         RecordingStagingService stagingService = new RecordingStagingService(null);
         AtomicReference<ImportTaskSpec> submitted = new AtomicReference<>();
         ImportTaskSubmissionServiceImpl service = service(stagingService, submitted, null);
-        ImportTaskSpec spec = ImportTaskSpec.builder().sourceFile("/desktop/users.json").build();
+        ImportTaskSpec spec = ImportTaskSpec.builder().sourceFile(desktopFile.getAbsolutePath()).build();
 
         assertEquals(42L, service.submit(spec, null));
 
-        assertEquals("/desktop/users.json", submitted.get().getSourceFile());
+        assertEquals(desktopFile.getAbsolutePath(), submitted.get().getSourceFile());
         assertFalse(stagingService.resolved);
         assertFalse(stagingService.claimed);
+    }
+
+    @Test
+    void rejectsSymlinkAndMissingSourceWhenNoStagedFileIdIsPresent(@TempDir Path directory) throws Exception {
+        Path target = Files.writeString(directory.resolve("real.sql"), "select 1;");
+        Path symlink = Files.createSymbolicLink(directory.resolve("link.sql"), target);
+        ImportTaskSubmissionServiceImpl service = service(new RecordingStagingService(null), new AtomicReference<>(), null);
+
+        assertThrows(BusinessException.class,
+                () -> service.submit(ImportTaskSpec.builder().sourceFile(symlink.toString()).build(), null));
+        assertThrows(BusinessException.class,
+                () -> service.submit(ImportTaskSpec.builder().sourceFile(directory.resolve("missing.sql").toString()).build(), null));
+        assertThrows(BusinessException.class,
+                () -> service.submit(ImportTaskSpec.builder().build(), null));
     }
 
     @Test

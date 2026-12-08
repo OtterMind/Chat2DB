@@ -45,8 +45,6 @@ export default memo<IProps>((_props) => {
     }
     setSubmitting(true);
     try {
-      // The browser has no local path to submit: upload the picked file first and send its id,
-      // exactly like the import wizard's SQL script path. The desktop bridge still sends the path.
       const importParams = selectedFile
         ? await prepareWebImportParams(params, selectedFile, sqlService.uploadImportFile)
         : params;

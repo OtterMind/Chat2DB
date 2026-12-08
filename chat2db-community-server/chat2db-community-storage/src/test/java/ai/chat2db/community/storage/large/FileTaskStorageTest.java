@@ -708,8 +708,6 @@ class FileTaskStorageTest {
                 TaskStatusPatch.builder().finishedAt(new Date()).build(),
                 event(TaskEventCode.TASK_CANCELLED.name())));
 
-        // Cancellation persists the terminal status before the import stops, and the batches still
-        // in flight keep committing; their final position must remain writable.
         String finalCheckpoint = "{\"processedRows\":999,\"targetTable\":\"target\",\"conflictPolicy\":\"INSERT\"}";
         assertTrue(storage.saveCheckpoint(taskId, finalCheckpoint));
         Task cancelled = storage.get(taskId).orElseThrow();

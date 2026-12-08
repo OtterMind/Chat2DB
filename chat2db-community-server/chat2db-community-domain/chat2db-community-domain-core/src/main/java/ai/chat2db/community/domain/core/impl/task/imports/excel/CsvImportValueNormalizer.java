@@ -30,10 +30,6 @@ public final class CsvImportValueNormalizer {
 
     private static final Map<String, Integer> MONTHS = monthNames();
 
-    /**
-     * Date patterns depend only on the configured delimiters, so they are compiled once instead of
-     * once per cell.
-     */
     private static final Map<String, Pattern> DATE_PATTERNS = new ConcurrentHashMap<>();
     private static final Set<String> NUMERIC_TYPES = Set.of(
             "BIGINT", "DECIMAL", "DOUBLE", "DOUBLE PRECISION", "FLOAT", "INT", "INTEGER",
@@ -63,10 +59,6 @@ public final class CsvImportValueNormalizer {
         }
     }
 
-    /**
-     * Value of a normalized cell as a JDBC parameter, so imports can bind a prepared statement
-     * instead of embedding SQL literals. Keeps the same canonical forms {@link #normalize} produces.
-     */
     public static Object jdbcParameter(String value, TableColumn column) {
         if (value == null || column == null) {
             return value;

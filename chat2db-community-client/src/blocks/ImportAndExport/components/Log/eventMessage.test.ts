@@ -168,7 +168,6 @@ for (const messages of [zhCN, enUS, jaJP, koKR, esES, zhCN]) {
   assert.equal(format(event('CUSTOM_EVENT', 'driver message')), 'driver message');
 }
 
-// New SQL script events retain row/statement distinctions and support all locales.
 for (const dictionary of [zhCN, enUS, jaJP, koKR, esES]) {
   const t = (key: TaskEventMessageKey, ...args: Array<string | number>) =>
     args.reduce<string>((message, value, index) => message.replace(`{${index + 1}}`, String(value)), dictionary[key]);

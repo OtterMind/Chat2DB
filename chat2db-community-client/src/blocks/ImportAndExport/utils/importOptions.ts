@@ -25,11 +25,6 @@ const previewOptions = <T extends { emptyAsNull: boolean }>(options?: T) => {
   return readingOptions;
 };
 
-/**
- * The preview displays source text (both null and empty cells display as an empty string).
- * Changing the write-time empty-cell policy must preserve the loaded preview and edited mapping;
- * all file, target and reading options still invalidate it.
- */
 export const buildImportPreviewKey = ({
   csvOptions, excelOptions, jsonOptions, ...source
 }: ImportPreviewKeyParams): string => JSON.stringify({

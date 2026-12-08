@@ -27,7 +27,6 @@ export default memo<IProps>((_props) => {
   const previousTaskDetailsRef = useRef<ImportExportTaskDetails>();
   const [taskId, setTaskId] = useState<number>();
   const [taskDetails, setTaskDetails] = useState<ImportExportTaskDetails>();
-  /** The wizard reports its step so the dialog title can name it; null while it is not running. */
   const [wizardStepTitleKey, setWizardStepTitleKey] = useState<ImportWizardStepTitleKey | null>(null);
 
   const { importExportDataBoundInfo, importExportPrefill, setImportExportDataBoundInfo, getTaskList } =
@@ -51,10 +50,8 @@ export default memo<IProps>((_props) => {
     }
   }, [importExportDataBoundInfo]);
 
-  /** Exports keep the single form; imports use the file-format-specific wizard. */
   const handleRunExport = async () => {
     const params = importExportFileRef.current?.getValues();
-    // The export form always builds a table export; anything else belongs to the import wizard.
     if (!params || params.taskType !== ImportExportTaskType.TABLE_DATA_EXPORT) return;
     const response = await importExportServices.submitExport(params);
     setTaskId(response.taskId);
@@ -121,7 +118,6 @@ export default memo<IProps>((_props) => {
     getTaskList();
   };
 
-  // The import wizard has no step bar, so the dialog title names the step it is showing.
   const dialogTitle = isImport
     ? !taskId && wizardStepTitleKey
       ? `${i18n('workspace.menu.importData')} · ${i18n(wizardStepTitleKey)}`

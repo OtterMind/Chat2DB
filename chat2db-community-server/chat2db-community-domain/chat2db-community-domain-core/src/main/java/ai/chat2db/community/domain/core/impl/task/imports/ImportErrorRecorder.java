@@ -16,19 +16,8 @@ import java.nio.file.StandardOpenOption;
 import java.util.List;
 import java.util.Map;
 
-/**
- * Collects the rows an import could not store into the task's error artifact.
- *
- * <p>The artifact is staged lazily: an import without rejected rows never creates one, and a task
- * that fails before reading a row leaves no empty error file behind. Publishing is the task layer's
- * job (it happens on the terminal status), so this class only stages and fills the draft.
- *
- * <p>A broken error file never fails the import: the rejected rows are diagnostics, and losing them
- * must not replace the task result. The failure is reported once as a warning event.
- */
 public final class ImportErrorRecorder implements Closeable {
 
-    /** Directory of the error files; served through the task error-artifact download endpoint. */
     private static final String ERROR_DIRECTORY_NAME = "import-errors";
 
     private static final String MEDIA_TYPE = "text/csv";
@@ -55,15 +44,10 @@ public final class ImportErrorRecorder implements Closeable {
         return policy;
     }
 
-    /** True when a rejected batch is retried row by row instead of failing the task. */
     public boolean toleratesRowFailures() {
         return policy.toleratesRowFailures();
     }
 
-    /**
-     * Records every row of a batch the database rejected, all with the batch-level reason: a
-     * parameterized batch reports one failure for the whole batch, not one per row.
-     */
     public synchronized void recordRejectedBatch(List<Long> rowNumbers, List<List<Object>> rows, String reason) {
         if (rows == null) {
             return;
@@ -73,16 +57,10 @@ public final class ImportErrorRecorder implements Closeable {
         }
     }
 
-    /** Records one row that failed on its own during a row-by-row retry. */
     public synchronized void recordRejectedRow(long rowNumber, List<Object> row, String reason) {
         record(rowNumber, row, reason);
     }
 
-    /**
-     * Applies the failure policy to a row the importer could not convert. The row always lands in
-     * the error artifact with the conversion reason; {@code ABORT} then fails the task, while
-     * {@code SKIP_ERROR_ROWS} lets the importer continue with the next row.
-     */
     public synchronized void rejectRow(long rowNumber, List<Object> values, RuntimeException failure) {
         record(rowNumber, values, reason(failure));
         if (!toleratesRowFailures()) {
@@ -90,12 +68,10 @@ public final class ImportErrorRecorder implements Closeable {
         }
     }
 
-    /** Public, localized reason of a conversion failure. */
     private static String reason(RuntimeException failure) {
         return ImportTaskErrors.from(failure, "import.file.failed").publicMessage();
     }
 
-    /** Rejected rows written to the error artifact so far. */
     public synchronized long rejectedRows() {
         return rejectedRows;
     }
@@ -118,7 +94,6 @@ public final class ImportErrorRecorder implements Closeable {
                     "Rejected rows recorded",
                     Map.of("rejectedRows", rejectedRows, "errorFile", ImportErrorFileWriter.FILE_NAME));
         } catch (RuntimeException | Error ignored) {
-            // The import result has already been decided.
         }
     }
 
@@ -164,7 +139,6 @@ public final class ImportErrorRecorder implements Closeable {
             context.logWarn(TaskEventCode.IMPORT_BATCH_FAILED.name(), "Could not write the import error file",
                     Map.of("message", StringUtils.defaultString(failure.getMessage())));
         } catch (RuntimeException | Error ignored) {
-            // Reporting the failure must not replace the import result either.
         }
     }
 
@@ -173,7 +147,6 @@ public final class ImportErrorRecorder implements Closeable {
             context.logWarn(TaskEventCode.IMPORT_BATCH_FAILED.name(), "Could not write the import error file",
                     Map.of("message", StringUtils.defaultString(failure.getMessage())));
         } catch (RuntimeException | Error ignored) {
-            // The import result has already been decided.
         }
     }
 }

@@ -14,11 +14,6 @@ import java.util.Properties;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/**
- * The import template messages are served by two bundles: the backend bundle of
- * {@code chat2db-community-start} and the JCEF desktop bundle. A message added to one of them is
- * useless when the other locale is missing it, so both are checked here.
- */
 class ImportTemplateMessageBundleTest {
 
     private static final List<String> MESSAGE_CODES = List.of(
@@ -72,7 +67,6 @@ class ImportTemplateMessageBundleTest {
         return bundles;
     }
 
-    /** Surefire runs inside a module, so the reactor directory is found from the working directory. */
     private static Path serverDirectory() {
         Path directory = Path.of(System.getProperty("user.dir")).toAbsolutePath();
         while (directory != null) {
@@ -95,7 +89,6 @@ class ImportTemplateMessageBundleTest {
 
     private static Properties readMessages(Path bundle) {
         Properties messages = new Properties();
-        // Properties.load(Reader) decodes through the reader, so the non-ASCII messages stay intact.
         try (var reader = Files.newBufferedReader(bundle, StandardCharsets.UTF_8)) {
             messages.load(reader);
         } catch (IOException e) {

@@ -10,7 +10,6 @@ interface ImportFileSelection {
 export const hasSelectedImportFile = (files: ImportFileSelection[]) =>
   files.some(({ filePath, file }) => !!filePath || !!file);
 
-/** Supported filename extensions own the import format on both web and desktop. */
 export const resolveSelectedImportFileType = (
   file: ImportFileSelection | undefined,
   selectedType: ImportExportFileType,

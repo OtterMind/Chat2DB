@@ -14,7 +14,6 @@ assert.equal(isSqlImportEnvironmentReady({ dataSourceId: 3, databaseType: Databa
 assert.deepEqual(sqlImportEnvironmentTarget(initial), {
   dataSourceId: 1, databaseName: 'old_db', schemaName: undefined, tableName: undefined,
 });
-// A connection change must not inherit the previous connection's database, schema or table.
 assert.deepEqual(sqlImportEnvironmentTarget({ dataSourceId: 2, databaseType: DatabaseTypeCode.MYSQL }), {
   dataSourceId: 2, databaseName: undefined, schemaName: undefined, tableName: undefined,
 });

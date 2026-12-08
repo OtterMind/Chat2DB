@@ -12,7 +12,6 @@ interface IProps {
   className?: string;
 }
 
-/** Log dialog of the task center: the same events and actions the progress dialog of a task shows. */
 const LogModal = (_props: IProps) => {
   const [taskDetails, setTaskDetails] = useState<ImportExportTaskDetails>();
   const { logModalTaskId, openLogModal } = useImportExportStore((state) => {

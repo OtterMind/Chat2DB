@@ -27,18 +27,12 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/**
- * Drives the shipped policy of the staging service against the real file store: where an upload
- * lands, how long it may stay, when a claim protects it, and what happens when the staging
- * directory is over its budget.
- */
 class ImportFileStagingServiceTest {
 
     private static final Duration MAX_AGE = Duration.ofHours(24);
 
     private static final Duration CLAIMED_MAX_AGE = Duration.ofDays(7);
 
-    /** A pid no process can hold on the platforms this product ships on. */
     private static final long DEAD_PID = 999999L;
 
     @TempDir
@@ -46,10 +40,8 @@ class ImportFileStagingServiceTest {
 
     private ObjectMapper objectMapper;
 
-    /** Where the uploads live now: {@code <state directory>/<env>/storage/import-staging}. */
     private Path storageDirectory;
 
-    /** Where the uploads lived before: {@code <state directory>/import-preview}. */
     private Path legacyDirectory;
 
     private FileImportStagingStore store;
@@ -176,8 +168,6 @@ class ImportFileStagingServiceTest {
         service.claimForTask(claimed);
         age(claimed, Duration.ofHours(25));
 
-        // A new instance over the same directory has no heap state at all: the claim has to come from
-        // the process index, otherwise the upload would be deleted by the instance below.
         FileImportStagingStore restarted = new FileImportStagingStore(objectMapper, storageDirectory,
                 legacyDirectory);
         ImportFileStagingService restartedService = new ImportFileStagingService(restarted,
@@ -193,8 +183,6 @@ class ImportFileStagingServiceTest {
 
     @Test
     void keepsAnUploadClaimedByAnotherRunningInstance() throws Exception {
-        // Two instances share one state directory, so the claim of the other one has to be read from
-        // its index and its upload must stay untouched.
         String claimed = service.stage(source("peer.csv"), "peer.csv");
         age(claimed, Duration.ofHours(25));
         long peerPid = runningForeignPid();
@@ -209,7 +197,6 @@ class ImportFileStagingServiceTest {
                         store.list().get(0).claimedAt().getEpochSecond(), 60L));
     }
 
-    /** The process that started this test: it is running and it is not this JVM. */
     private long runningForeignPid() {
         return ProcessHandle.current().parent()
                 .filter(ProcessHandle::isAlive)
@@ -223,8 +210,6 @@ class ImportFileStagingServiceTest {
         age(claimed, Duration.ofHours(25));
         writeIndex(DEAD_PID, Map.of(claimed, Instant.now().toEpochMilli()));
 
-        // The startup takeover drops the claim of the process that is gone, so the unchanged
-        // unclaimed lifetime decides about the upload again.
         store.prepareRootDirectory();
         service.cleanupStagingFiles();
 
@@ -304,7 +289,6 @@ class ImportFileStagingServiceTest {
         return fileId;
     }
 
-    /** Writes one upload straight into the legacy location, as the previous release did. */
     private String legacyUpload(String name, Duration age) throws IOException {
         Files.createDirectories(legacyDirectory);
         String fileId = UUID.randomUUID().toString();
@@ -338,7 +322,6 @@ class ImportFileStagingServiceTest {
         }
     }
 
-    /** Writes the process index of another instance exactly as the store writes it. */
     private void writeIndex(long pid, Map<String, Long> claims) throws IOException {
         Files.writeString(indexFile(pid),
                 objectMapper.writeValueAsString(Map.of("pid", pid, "startedAt", 1L, "claims", claims)));

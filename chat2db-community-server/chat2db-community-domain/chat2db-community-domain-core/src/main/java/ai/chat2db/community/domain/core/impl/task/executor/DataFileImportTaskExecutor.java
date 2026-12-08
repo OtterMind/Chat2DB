@@ -56,10 +56,6 @@ public class DataFileImportTaskExecutor implements TaskExecutor<ImportTaskSpec> 
             throw new TaskExecutionException(TaskErrorCode.IMPORT_FAILED.name(),
                     "Could not import data file", e);
         } finally {
-            // A resumable import that did not complete keeps its staged source file: continuing it
-            // reads the same bytes again, so releasing the upload would make the resume impossible.
-            // The file stays claimed and is removed by the staging expiry, by the deletion of the
-            // task, or by the next completed run of the same upload.
             if (spec.getImportFileId() != null && (completed || !ImportResumability.isResumable(spec))) {
                 importFileStagingService.release(spec.getImportFileId());
             }

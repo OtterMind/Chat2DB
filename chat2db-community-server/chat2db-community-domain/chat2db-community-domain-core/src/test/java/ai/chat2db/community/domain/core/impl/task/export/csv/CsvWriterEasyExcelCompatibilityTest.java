@@ -15,17 +15,6 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 
-/**
- * Proves byte compatibility between {@link CsvWriter} and the EasyExcel CSV path it replaced
- * ({@code ExcelTypeEnum.CSV} plus one {@code ExcelWriter#write(List, WriteSheet)} per row). Every
- * expectation is produced by EasyExcel at test time instead of being hand written, so a change in
- * the byte order mark, record separator, quoting, or null handling fails this test.
- *
- * <p>The only verified behaviour difference is an empty export: EasyExcel fails with
- * {@code ExcelGenerateException: Can not close IO} when no data row is written, while
- * {@link CsvWriter} emits the byte order mark and the header. That failure is locked by
- * {@link #writesTheHeaderWithoutAnyRowWhereEasyExcelFailed()} as a fix, not a regression.
- */
 class CsvWriterEasyExcelCompatibilityTest {
 
     @Test

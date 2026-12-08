@@ -14,14 +14,27 @@ import ai.chat2db.community.domain.api.model.task.TaskStatusPatch;
 import ai.chat2db.community.domain.api.model.task.TaskTargetSnapshot;
 import ai.chat2db.community.domain.api.model.storage.WorkspaceDataSource;
 import ai.chat2db.community.domain.api.service.db.IDbWorkspaceDataSourceService;
+import ai.chat2db.community.domain.api.service.file.IImportFileStagingService;
 import ai.chat2db.community.domain.api.service.task.TaskStorage;
 import ai.chat2db.community.domain.core.converter.ConnectionContextConverter;
+import ai.chat2db.community.domain.core.impl.file.ImportFileStagingService;
+import ai.chat2db.community.domain.core.impl.task.imports.ImportRowSqlBuilder;
+import ai.chat2db.community.storage.imports.FileImportStagingStore;
 import ai.chat2db.community.tools.exception.BusinessException;
 import ai.chat2db.community.tools.exception.DataNotFoundException;
 import ai.chat2db.community.tools.model.Context;
 import ai.chat2db.community.tools.model.LoginUser;
 import ai.chat2db.community.tools.util.ContextUtils;
+import ai.chat2db.community.domain.api.config.DBConfig;
+import ai.chat2db.community.domain.api.config.DriverConfig;
+import ai.chat2db.spi.DefaultMetaService;
+import ai.chat2db.spi.DefaultSqlBuilder;
+import ai.chat2db.spi.IDbMetaData;
+import ai.chat2db.spi.IPlugin;
+import ai.chat2db.spi.ISqlBuilder;
 import ai.chat2db.spi.model.datasource.ConnectInfo;
+import ai.chat2db.spi.sql.Chat2DBContext;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -29,6 +42,9 @@ import org.junit.jupiter.api.io.TempDir;
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -43,10 +59,6 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/**
- * Resume of an owned import task: the stored spec and checkpoint are rebuilt into a new task, and
- * every input that cannot support that (or would silently restart the import) fails explicitly.
- */
 class TaskServiceImplResumeTest {
 
     private static final String CHECKPOINT = "{\"processedRows\":1200,\"targetTable\":\"TARGET_ROWS\","
@@ -58,6 +70,7 @@ class TaskServiceImplResumeTest {
     @AfterEach
     void clearContext() {
         ContextUtils.removeContext();
+        Chat2DBContext.removeContext();
     }
 
     @Test
@@ -68,7 +81,6 @@ class TaskServiceImplResumeTest {
                 TaskServiceImpl.specJson(original), CHECKPOINT, null));
         AtomicReference<TaskSpec> submitted = new AtomicReference<>();
         TaskServiceImpl service = service(storage, submitted);
-        // The original run may have failed; the resume must still work and leave it untouched.
         Long resumedId = service.resumeImport(1L);
 
         assertEquals(2L, resumedId);
@@ -90,7 +102,6 @@ class TaskServiceImplResumeTest {
         Task source = storage.get(1L).orElseThrow();
         assertEquals(TaskStatus.FAILED.name(), source.getStatus());
         assertEquals(CHECKPOINT, source.getCheckpointJson());
-        // The new task stores its own spec, so a second resume has a self-contained source.
         assertNotNull(storage.get(resumedId).orElseThrow().getSpecJson());
     }
 
@@ -141,6 +152,111 @@ class TaskServiceImplResumeTest {
         assertEquals("IGNORE", resumed.getDuplicatePolicy(),
                 "parallel workers may have stored rows past the checkpoint, so the continuation "
                         + "must skip the overlap instead of failing on it");
+    }
+
+    @Test
+    void resumeOfAFastImportDoesNotForceIgnoreOnUnsupportedDialects() throws Exception {
+        Path csv = writeCsv("ROW_ID,ROW_NAME\n1,ok\n");
+        for (String dbType : List.of("H2", "ORACLE", "SQLSERVER")) {
+            ImportTaskSpec original = spec(csv);
+            original.setMode("FAST");
+            ResumeStorage storage = new ResumeStorage(task(1L, TaskStatus.CANCELLED.name(),
+                    TaskServiceImpl.specJson(original), CHECKPOINT, null));
+            AtomicReference<TaskSpec> submitted = new AtomicReference<>();
+            WorkspaceDataSource dataSource = savedDataSource();
+            dataSource.setType(dbType);
+
+            assertEquals(2L, service(storage, submitted, new AtomicReference<>(), dataSource, null).resumeImport(1L));
+
+            ImportTaskSpec resumed = (ImportTaskSpec) submitted.get();
+            assertEquals(1200L, resumed.getResumeFromRow());
+            assertNull(resumed.getDuplicatePolicy(),
+                    dbType + " does not support ignoreVariant so FAST resume must not force IGNORE");
+
+            DBConfig config = new DBConfig();
+            config.setDbType(dbType);
+            config.setDefaultDriverConfig(new DriverConfig());
+            IPlugin previous = Chat2DBContext.PLUGIN_MAP.put(dbType, new IPlugin() {
+                @Override
+                public DBConfig getDBConfig() {
+                    return config;
+                }
+
+                @Override
+                public IDbMetaData getDbMetaData() {
+                    return new DefaultMetaService();
+                }
+
+                @Override
+                public ISqlBuilder getSqlBuilder() {
+                    return new DefaultSqlBuilder();
+                }
+            });
+            try {
+                ConnectInfo connectInfo = new ConnectInfo();
+                connectInfo.setDbType(dbType);
+                Chat2DBContext.putContext(connectInfo);
+                ImportRowSqlBuilder builder = new ImportRowSqlBuilder(resumed, List.of());
+                builder.acceptHead(Map.of(0, "ROW_ID"));
+                assertTrue(builder.insertTemplate().toUpperCase().startsWith("INSERT "));
+            } finally {
+                Chat2DBContext.removeContext();
+                if (previous == null) {
+                    Chat2DBContext.PLUGIN_MAP.remove(dbType);
+                } else {
+                    Chat2DBContext.PLUGIN_MAP.put(dbType, previous);
+                }
+            }
+        }
+    }
+
+    @Test
+    void resumeRejectsExplicitIgnoreOnUnsupportedDialect() throws Exception {
+        Path csv = writeCsv("ROW_ID,ROW_NAME\n1,ok\n");
+        ImportTaskSpec original = spec(csv);
+        original.setDuplicatePolicy("IGNORE");
+        ResumeStorage storage = new ResumeStorage(task(1L, TaskStatus.FAILED.name(),
+                TaskServiceImpl.specJson(original), CHECKPOINT, null));
+        WorkspaceDataSource oracle = savedDataSource();
+        oracle.setType("ORACLE");
+
+        BusinessException failure = assertThrows(BusinessException.class,
+                () -> service(storage, new AtomicReference<>(), new AtomicReference<>(), oracle, null).resumeImport(1L));
+        assertEquals("import.duplicate.policyUnsupported", failure.getCode());
+        assertEquals(List.of(), storage.createdTaskIds());
+    }
+
+    @Test
+    void resumeReclaimsStagedImportFileAcrossRestart() throws Exception {
+        Path stagingRoot = tempDirectory.resolve("staging");
+        Path legacyRoot = tempDirectory.resolve("legacy");
+        FileImportStagingStore store = new FileImportStagingStore(new ObjectMapper(), stagingRoot, legacyRoot);
+        store.prepareRootDirectory();
+        ImportFileStagingService staging = new ImportFileStagingService(store, 1024L * 1024L);
+        Path source = writeCsv("ROW_ID,ROW_NAME\n1,ok\n");
+        String fileId = staging.stage(source.toFile(), "input.csv");
+        staging.claimForTask(fileId);
+        Path stagedPath = staging.resolve(fileId).toPath();
+        Files.setLastModifiedTime(stagedPath, FileTime.from(Instant.now().minus(Duration.ofHours(25))));
+
+        FileImportStagingStore restartedStore = new FileImportStagingStore(new ObjectMapper(), stagingRoot, legacyRoot);
+        restartedStore.prepareRootDirectory();
+        assertTrue(restartedStore.claims().isEmpty());
+        ImportFileStagingService restartedStaging = new ImportFileStagingService(restartedStore, 1024L * 1024L);
+
+        ImportTaskSpec original = spec(stagedPath);
+        original.setImportFileId(fileId);
+        ResumeStorage storage = new ResumeStorage(task(1L, TaskStatus.FAILED.name(),
+                TaskServiceImpl.specJson(original), CHECKPOINT, null));
+        AtomicReference<TaskSpec> submitted = new AtomicReference<>();
+
+        Long resumedId = service(storage, submitted, new AtomicReference<>(), savedDataSource(), restartedStaging)
+                .resumeImport(1L);
+
+        assertEquals(2L, resumedId);
+        assertTrue(restartedStore.claims().containsKey(fileId),
+                "resumeImport must re-claim the staged upload so retention does not sweep it");
+        assertTrue(Files.exists(stagedPath));
     }
 
     @Test
@@ -228,7 +344,6 @@ class TaskServiceImplResumeTest {
         assertEquals("jdbc:mysql://localhost:3306/bench", connection.getUrl());
         assertEquals("root", connection.getUser());
         assertEquals("secret", connection.getPassword());
-        // The database of the original run is kept, so the resumed run reaches the same schema.
         assertEquals("bench", connection.getDatabaseName());
     }
 
@@ -260,13 +375,19 @@ class TaskServiceImplResumeTest {
 
     private TaskServiceImpl service(ResumeStorage storage, AtomicReference<TaskSpec> submitted,
             AtomicReference<ConnectInfo> submittedConnection) {
+        return service(storage, submitted, submittedConnection, savedDataSource(), null);
+    }
+
+    private TaskServiceImpl service(ResumeStorage storage, AtomicReference<TaskSpec> submitted,
+            AtomicReference<ConnectInfo> submittedConnection, WorkspaceDataSource dataSource,
+            IImportFileStagingService stagingService) {
         ContextUtils.setContext(Context.builder()
                 .loginUser(LoginUser.builder().id(10L).build())
                 .organizationId(100L)
                 .build());
         return new TaskServiceImpl(storage, capturingManager(storage, submitted, submittedConnection),
-                new TaskDeletionServiceImpl(storage, new ArtifactServiceImpl(), null),
-                dataSourceService(savedDataSource()), new ConnectionContextConverter());
+                new TaskDeletionServiceImpl(storage, new ArtifactServiceImpl(), stagingService),
+                dataSourceService(dataSource), new ConnectionContextConverter(), stagingService);
     }
 
     private LocalTaskManager capturingManager(ResumeStorage storage, AtomicReference<TaskSpec> submitted,

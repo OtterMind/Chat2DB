@@ -72,15 +72,12 @@ export async function downloadLargeCellValue(largeValueId: string, format: Large
     }
     return;
   }
-  // Browsers cannot reveal a server side file, and the endpoint already answers with a Content-Disposition
-  // attachment header, so the content is streamed straight into the browser download.
   const response = await fetch(
     `/api/rdb/cell/download?largeValueId=${encodeURIComponent(largeValueId)}&format=${encodeURIComponent(format)}`,
   );
   const contentType = response.headers.get('content-type') ?? '';
   if (contentType.includes('application/json')) {
     const result = await response.json();
-    // Keep the error code so the caller can tell an expired handle from a real failure
     throw Object.assign(new Error(result?.errorMessage || result?.message || i18n('common.text.failure')), {
       errorCode: result?.errorCode,
     });

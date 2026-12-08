@@ -6,11 +6,9 @@ import org.springframework.stereotype.Component;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-/** Copies import templates into the exact shape the template files own. */
 @Component
 public class ImportTemplateConverter {
 
-    /** Maps a template onto its stored form, dropping nothing but normalizing the name. */
     public ImportTemplate toStoredTemplate(ImportTemplate template, String name) {
         if (template == null) {
             return null;

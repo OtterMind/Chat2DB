@@ -1,33 +1,16 @@
 import { ImportExportFileType } from '@/constants/importExport';
 import type { ICsvOptions, IExcelOptions, IJsonOptions } from '@/typings/importExport';
 
-/**
- * Import format presets ("templates").
- *
- * A template is the option group of one file format - the CSV, Excel, or JSON options - saved under
- * one name, together with the file format it belongs to. Templates are global: the backend keeps one
- * file per template under the workspace storage directory
- * (`<user data directory>/<env>/storage/import-templates/<type>/<name>.json`), so a preset
- * survives a browser change, a port change, and a backend restart, and the wizard offers the presets
- * of the file it is importing.
- *
- * The pure helpers below own normalization. Storage access goes through the service requests, which
- * are imported lazily so these helpers stay usable in the Node tests.
- */
-
-/** Legacy per-table localStorage prefix; only the one-shot migration still reads it. */
 export const IMPORT_TEMPLATE_STORAGE_PREFIX = 'chat2db.importTemplate';
 
 const LEGACY_STORAGE_KEY_PREFIX = `${IMPORT_TEMPLATE_STORAGE_PREFIX}.`;
 
-/** Format options a template carries: exactly the group of the file being imported. */
 export interface ImportTemplateFormatOptions {
   csvOptions?: ICsvOptions;
   excelOptions?: IExcelOptions;
   jsonOptions?: IJsonOptions;
 }
 
-/** File formats a template can carry: the ones whose format step owns an option group. */
 export const IMPORT_TEMPLATE_FILE_TYPES: readonly ImportExportFileType[] = [
   ImportExportFileType.CSV,
   ImportExportFileType.XLSX,
@@ -37,30 +20,20 @@ export const IMPORT_TEMPLATE_FILE_TYPES: readonly ImportExportFileType[] = [
 
 export interface ImportTemplate {
   name: string;
-  /** Epoch milliseconds; used for ordering and display only. */
   createdAt: number;
-  /**
-   * File format this preset applies to. Absent means the format is unknown: the stored document
-   * said nothing and its option group could not be attributed, which is what a legacy preset the
-   * wizard still has to keep reports.
-   */
   fileType?: ImportExportFileType;
   formatOptions?: ImportTemplateFormatOptions;
 }
 
-/** The subset of the Storage API the one-shot legacy migration needs, so tests can supply a stub. */
 export interface ImportTemplateStorage {
   getItem: (key: string) => string | null;
   setItem: (key: string, value: string) => void;
   removeItem: (key: string) => void;
-  /** Legacy keys are discovered by enumeration; a storage stub may omit both. */
   length?: number;
   key?: (index: number) => string | null;
 }
 
-/** The template API these helpers need; a test passes its own stub instead of the service. */
 export interface ImportTemplateStore {
-  /** Reads every stored template, or only the ones of one file format. */
   list: (fileType?: string) => Promise<unknown>;
   save: (template: ImportTemplate) => Promise<unknown>;
   remove: (name: string, fileType?: string) => Promise<unknown>;
@@ -68,9 +41,7 @@ export interface ImportTemplateStore {
 
 export interface ImportTemplateAccessOptions {
   store?: ImportTemplateStore;
-  /** Defaults to the browser localStorage; null means "no legacy storage to migrate". */
   storage?: ImportTemplateStorage | null;
-  /** Narrows a read to one file format; absent reads every format. */
   fileType?: string;
 }
 
@@ -78,7 +49,6 @@ export type ImportTemplateSaveStatus = 'created' | 'overwritten' | 'nameExists' 
 
 export interface ImportTemplateSaveResult {
   status: ImportTemplateSaveStatus;
-  /** The list as it is stored after the attempt. */
   templates: ImportTemplate[];
 }
 
@@ -88,9 +58,7 @@ export interface ImportTemplateDeleteResult {
 }
 
 export interface ImportTemplateMigrationResult {
-  /** Templates written to the shared store. */
   migrated: number;
-  /** Legacy keys kept for the next visit because the write failed. */
   keptKeys: string[];
 }
 
@@ -99,7 +67,6 @@ const isNonEmptyString = (value: unknown): value is string => typeof value === '
 const asRecord = (value: unknown): Record<string, unknown> | undefined =>
   value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
 
-/** localStorage when it is reachable; null on the server, in tests, or when access is denied. */
 export const getImportTemplateStorage = (): ImportTemplateStorage | null => {
   try {
     if (typeof window === 'undefined') {
@@ -111,7 +78,6 @@ export const getImportTemplateStorage = (): ImportTemplateStorage | null => {
   }
 };
 
-/** Keeps the option groups the wizard can restore; a template without any is not usable. */
 const normalizeFormatOptions = (value: unknown): ImportTemplateFormatOptions | undefined => {
   const record = asRecord(value);
   if (!record) {
@@ -133,7 +99,6 @@ const normalizeFormatOptions = (value: unknown): ImportTemplateFormatOptions | u
   return formatOptions;
 };
 
-/** The stored file type, or undefined for a blank, unknown, or unsupported value. */
 export const normalizeTemplateFileType = (value: unknown): ImportExportFileType | undefined => {
   if (typeof value !== 'string') {
     return undefined;
@@ -142,10 +107,6 @@ export const normalizeTemplateFileType = (value: unknown): ImportExportFileType 
   return IMPORT_TEMPLATE_FILE_TYPES.find((fileType) => fileType === candidate);
 };
 
-/**
- * The file type an option group belongs to, used for documents that do not record one. Excel
- * options are shared by XLS and XLSX, so they resolve to the modern XLSX.
- */
 export const inferTemplateFileType = (
   formatOptions?: ImportTemplateFormatOptions,
 ): ImportExportFileType | undefined => {
@@ -164,7 +125,6 @@ export const inferTemplateFileType = (
   return undefined;
 };
 
-/** The option group the template of a file type carries; undefined for a format without one. */
 export const templateOptionKey = (fileType?: string | null): keyof ImportTemplateFormatOptions | undefined => {
   switch (normalizeTemplateFileType(fileType)) {
     case ImportExportFileType.CSV:
@@ -179,7 +139,6 @@ export const templateOptionKey = (fileType?: string | null): keyof ImportTemplat
   }
 };
 
-/** Drops entries a corrupted store may contain; never throws. */
 export const normalizeImportTemplate = (value: unknown): ImportTemplate | null => {
   const record = asRecord(value);
   if (!record || !isNonEmptyString(record.name)) {
@@ -189,8 +148,6 @@ export const normalizeImportTemplate = (value: unknown): ImportTemplate | null =
   if (!formatOptions) {
     return null;
   }
-  // A preset written before templates carried a file type still reports the format its option
-  // group belongs to, and only an unattributable one stays unknown.
   const fileType = normalizeTemplateFileType(record.fileType) ?? inferTemplateFileType(formatOptions);
   return {
     name: record.name.trim(),
@@ -200,11 +157,6 @@ export const normalizeImportTemplate = (value: unknown): ImportTemplate | null =
   };
 };
 
-/**
- * The presets the wizard may offer for one file type: the ones stored for it, plus the ones whose
- * type is unknown. An unknown preset is a legacy document nothing could attribute, so it stays
- * applicable instead of being lost; a preset of another file type is never offered.
- */
 export const filterImportTemplatesByFileType = (
   templates: ImportTemplate[],
   fileType?: string | null,
@@ -214,16 +166,11 @@ export const filterImportTemplatesByFileType = (
   }
   const wanted = normalizeTemplateFileType(fileType);
   if (!wanted) {
-    // A format the wizard cannot import at all (SQL, ZIP) has no presets.
     return [];
   }
   return templates.filter((template) => !template.fileType || template.fileType === wanted);
 };
 
-/**
- * Normalizes a stored payload into the templates the wizard can use. Accepts both the service list
- * and a raw `{"version":1,...}` document; anything else reads as no templates.
- */
 export const normalizeImportTemplates = (value: unknown): ImportTemplate[] => {
   const list = Array.isArray(value) ? value : asRecord(value)?.templates;
   if (!Array.isArray(list)) {
@@ -241,7 +188,6 @@ export const normalizeImportTemplates = (value: unknown): ImportTemplate[] => {
   return templates;
 };
 
-/** Parses a stored JSON payload; malformed or unexpected content comes back as an empty list. */
 export const parseImportTemplates = (raw: string | null): ImportTemplate[] => {
   if (!isNonEmptyString(raw)) {
     return [];
@@ -255,10 +201,6 @@ export const parseImportTemplates = (raw: string | null): ImportTemplate[] => {
 
 let defaultStore: ImportTemplateStore | undefined;
 
-/**
- * The service-backed store. It is loaded on first use so the pure helpers of this module can be
- * imported outside a browser runtime, where the HTTP client is not available.
- */
 const resolveStore = async (store?: ImportTemplateStore): Promise<ImportTemplateStore> => {
   if (store) {
     return store;
@@ -274,7 +216,6 @@ const resolveStore = async (store?: ImportTemplateStore): Promise<ImportTemplate
   return defaultStore;
 };
 
-/** Lists the stored templates; an unreachable store reads as "no templates" like the old one did. */
 export const listImportTemplates = async (
   options: ImportTemplateAccessOptions = {},
 ): Promise<ImportTemplate[]> => {
@@ -286,18 +227,11 @@ export const listImportTemplates = async (
   }
 };
 
-/**
- * Creates or replaces a template by name. A duplicate name without `overwrite` reports
- * `nameExists` so the caller can ask the user to overwrite or rename, and a failed write reports
- * `storageUnavailable` so the caller can surface it instead of pretending it was saved.
- */
 export const saveImportTemplate = async (
   template: ImportTemplate,
   options: ImportTemplateAccessOptions & { overwrite?: boolean } = {},
 ): Promise<ImportTemplateSaveResult> => {
   const name = typeof template.name === 'string' ? template.name.trim() : '';
-  // A name identifies one template across file types, so the duplicate check reads every stored
-  // type: saving "preset" as JSON replaces the stored "preset" instead of silently shadowing it.
   const existing = await listImportTemplates({ ...options, fileType: undefined });
   if (!name || !template.formatOptions) {
     return { status: 'invalidName', templates: existing };
@@ -312,8 +246,6 @@ export const saveImportTemplate = async (
     const stored = normalizeImportTemplates(await store.save(normalized));
     return {
       status: index >= 0 ? 'overwritten' : 'created',
-      // The store answers with the stored list; an unusable answer still means the template was
-      // written, so the locally known state stands in for it.
       templates: stored.length ? stored : replaceTemplate(existing, normalized),
     };
   } catch {
@@ -339,12 +271,6 @@ export const deleteImportTemplate = async (
   }
 };
 
-/**
- * Moves presets written by the previous per-table localStorage version into the shared store, then
- * drops the legacy keys. Only entries that carry format options are migrated: a preset without
- * options has nothing to restore. A failed write keeps the keys so the next visit retries, and
- * saving the same name twice is idempotent, so a retry cannot duplicate a preset.
- */
 export const migrateLegacyImportTemplates = async (
   options: ImportTemplateAccessOptions = {},
 ): Promise<ImportTemplateMigrationResult> => {
@@ -355,7 +281,6 @@ export const migrateLegacyImportTemplates = async (
   }
   const templates = collectLegacyTemplates(storage, legacyKeys);
   if (!templates.length) {
-    // Nothing usable: the legacy entries are dropped instead of being re-read on every visit.
     legacyKeys.forEach((key) => removeStoredItem(storage, key));
     return { migrated: 0, keptKeys: [] };
   }
@@ -365,10 +290,7 @@ export const migrateLegacyImportTemplates = async (
   }
   let migrated = 0;
   try {
-    // Sequential on purpose: the first failure has to stop the run so the untouched keys can be
-    // retried as a whole.
     for (const template of templates) {
-      // eslint-disable-next-line no-await-in-loop
       await store.save(template);
       migrated += 1;
     }
@@ -379,7 +301,6 @@ export const migrateLegacyImportTemplates = async (
   return { migrated, keptKeys: [] };
 };
 
-/** First read of the wizard: migrate the legacy entries, then list everything stored. */
 export const loadImportTemplates = async (
   options: ImportTemplateAccessOptions = {},
 ): Promise<ImportTemplate[]> => {
@@ -409,7 +330,6 @@ const listLegacyStorageKeys = (storage: ImportTemplateStorage | null): string[] 
   return keys;
 };
 
-/** One template per name: the newest createdAt wins when two tables stored the same name. */
 const collectLegacyTemplates = (storage: ImportTemplateStorage | null, keys: string[]): ImportTemplate[] => {
   if (!storage) {
     return [];
@@ -436,6 +356,6 @@ const removeStoredItem = (storage: ImportTemplateStorage | null, key: string) =>
   try {
     storage?.removeItem(key);
   } catch {
-    // A storage that refuses the delete only costs one more migration attempt.
+    return;
   }
 };

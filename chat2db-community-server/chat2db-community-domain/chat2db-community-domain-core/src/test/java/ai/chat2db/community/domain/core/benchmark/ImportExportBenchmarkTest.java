@@ -57,37 +57,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-/**
- * P0 metric baseline for the import / export hot paths.
- *
- * <p>This is a measurement scaffold, not a functional test: it runs against a real MySQL
- * instance, drives the <em>current</em> production code paths, and writes the observed numbers
- * to {@code target/bench-results/baseline.md}. It is test scoped and opt in: with no reachable
- * MySQL it is skipped through {@link org.junit.jupiter.api.Assumptions#assumeTrue}.
- *
- * <p>Run it with tests explicitly enabled, because the reactor BOM defaults
- * {@code maven.test.skip=true}:
- *
- * <pre>
- * mvn -B -f chat2db-community-server/pom.xml -pl :chat2db-community-domain-core -am \
- *   -Dmaven.test.skip=false -DskipTests=false \
- *   -Dtest=ImportExportBenchmarkTest -Dsurefire.failIfNoSpecifiedTests=false \
- *   -Dmaven.test.failure.ignore=false -Dbench.rows=100000 test
- * </pre>
- *
- * <p>Connection parameters come from {@code C2DB_BENCH_JDBC_URL}, {@code C2DB_BENCH_USER} and
- * {@code C2DB_BENCH_PASSWORD}; the row count comes from {@code -Dbench.rows} (default 100000) and
- * the fixture row count from {@code -Dbench.fixture.rows} (default: same as bench.rows).
- *
- * <p>All four measurement methods should run in one class instance, because the read and CSV
- * phases reuse the rows written by the import phases. Running one method alone skips the
- * read/export phases with an explicit assumption message instead of reporting bogus numbers.
- */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 class ImportExportBenchmarkTest {
-
-    // ---------------------------------------------------------------- configuration
 
     private static final String DEFAULT_JDBC_URL =
             "jdbc:mysql://127.0.0.1:13306/bench?useSSL=false&allowPublicKeyRetrieval=true"
@@ -99,29 +71,18 @@ class ImportExportBenchmarkTest {
 
     private static final int ROWS = Integer.parseInt(System.getProperty("bench.rows", "100000"));
 
-    /**
-     * When false the two write measurements are skipped and the wide table is seeded through a
-     * separate, batch rewriting connection instead. That keeps a 1000000 row read/CSV run inside a
-     * few minutes, because the write phases are dominated by the per statement commit.
-     */
     private static final boolean WRITE_PHASES =
             Boolean.parseBoolean(System.getProperty("bench.write.phases", "true"));
     private static final int FIXTURE_ROWS =
             Integer.parseInt(System.getProperty("bench.fixture.rows", String.valueOf(ROWS)));
 
-    /** Mirrors BaseExcelImporter.BATCH_SIZE: production re-enters the write path every 1000 rows. */
     private static final int IMPORT_CHUNK = 1000;
 
-    /**
-     * The bench database can be shared with other running agents, so every run owns pid suffixed
-     * tables and only ever drops its own.
-     */
     private static final String RUN_TAG = "p" + ProcessHandle.current().pid();
     private static final String TABLE = "bench_wide_" + RUN_TAG;
     private static final String TABLE_JDBC_BATCH = "bench_wide_jdbc_" + RUN_TAG;
     private static final String SELECT_ALL = "SELECT * FROM " + TABLE;
 
-    /** Session counters used to prove how many client/server round trips a phase actually made. */
     private static final List<String> STATUS_KEYS =
             List.of("Questions", "Com_insert", "Com_select", "Com_stmt_prepare", "Com_stmt_execute");
 
@@ -164,20 +125,15 @@ class ImportExportBenchmarkTest {
 
     private static final String PAD = "0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuv";
 
-    // ---------------------------------------------------------------- mutable state
-
     private final DefaultSQLExecutor executor = DefaultSQLExecutor.getInstance();
     private final List<BenchResult> results = new ArrayList<>();
     private final Map<String, Long> fixtureBytes = new LinkedHashMap<>();
     private final List<String> notes = new ArrayList<>();
 
-    /** Synthetic db type so Chat2DBContext can resolve a metadata service without a plugin module. */
     private static final String DB_TYPE = "MYSQL_BENCH";
 
     private Connection connection;
     private IPlugin previousPlugin;
-
-    // ---------------------------------------------------------------- lifecycle
 
     @BeforeAll
     void setUp() throws Exception {
@@ -231,7 +187,6 @@ class ImportExportBenchmarkTest {
             try {
                 Chat2DBContext.removeContext();
             } catch (RuntimeException ignored) {
-                // context cleanup must never mask the measurement result
             }
             if (previousPlugin == null) {
                 Chat2DBContext.PLUGIN_MAP.remove(DB_TYPE);
@@ -243,18 +198,12 @@ class ImportExportBenchmarkTest {
                     statement.execute("DROP TABLE IF EXISTS " + TABLE);
                     statement.execute("DROP TABLE IF EXISTS " + TABLE_JDBC_BATCH);
                 } catch (SQLException ignored) {
-                    // best effort cleanup of this run's own tables
                 }
                 connection.close();
             }
         }
     }
 
-    /**
-     * Registers a minimal plugin for a synthetic db type so that Chat2DBContext.getDbMetaData()
-     * resolves. generateHeaderList() inside the executor requires it; the default meta service is
-     * enough for header naming and the result set editor type.
-     */
     private void registerChat2DBContext() {
         DBConfig config = new DBConfig();
         config.setDbType(DB_TYPE);
@@ -267,9 +216,6 @@ class ImportExportBenchmarkTest {
 
             @Override
             public IDbManager getDbManager() {
-                // The synthetic bench type has no registered plugin, so the dialect manager is
-                // provided here. It mirrors MysqlDBManager, whose Connector/J streaming fetch size
-                // is Integer.MIN_VALUE; without it the read path would measure the neutral default.
                 return new DefaultDBManager() {
                     @Override
                     public int streamingFetchSize() {
@@ -285,12 +231,6 @@ class ImportExportBenchmarkTest {
         Chat2DBContext.putContext(connectInfo);
     }
 
-    // ---------------------------------------------------------------- 1. import write path
-
-    /**
-     * The method named by the P0 brief as "current state": {@code executeBatchInsert} prepares and
-     * executes one statement per row.
-     */
     @Test
     @Order(1)
     void importRowByRowWritePath() throws Exception {
@@ -325,12 +265,6 @@ class ImportExportBenchmarkTest {
                 statusDelta));
     }
 
-    /**
-     * The write path production actually uses at this revision: {@code ImportSqlExecutor} and
-     * {@code ImportRowBatcher} both call {@code DefaultSQLExecutor.executeJdbcBatchInsert}, i.e.
-     * {@code Statement.addBatch} plus {@code executeBatch()} in chunks of 500. The benchmark URL
-     * keeps {@code rewriteBatchedStatements=false}, so the driver still emits one round trip per row.
-     */
     @Test
     @Order(2)
     void importJdbcBatchWritePath() throws Exception {
@@ -364,8 +298,6 @@ class ImportExportBenchmarkTest {
                         + " ms, JDBC statements created=" + listener.created.get(),
                 statusDelta));
     }
-
-    // ---------------------------------------------------------------- 2. result set read path
 
     @Test
     @Order(3)
@@ -414,8 +346,6 @@ class ImportExportBenchmarkTest {
                 + " on " + listener.statementClasses());
     }
 
-    // ---------------------------------------------------------------- 3. CSV export path
-
     @Test
     @Order(4)
     void csvExportPath() throws Exception {
@@ -447,8 +377,6 @@ class ImportExportBenchmarkTest {
         long peakHeap = sampler.stop();
 
         if (!easyExcel) {
-            // Documented degradation: read plus a plain BufferedWriter when the EasyExcel CSV path
-            // is unusable.
             rowCount.set(0L);
             sampler = new HeapPeakSampler();
             sampler.start();
@@ -494,7 +422,6 @@ class ImportExportBenchmarkTest {
                 statusDelta));
     }
 
-    /** Mirrors DbDmlExportServiceImpl.exportCsv for the parts that do not need Chat2DBContext. */
     private void exportCsvWithEasyExcel(OutputStream outputStream, CapturingStatementListener listener,
             AtomicLong rowCount) {
         ExcelWriterBuilder excelWriterBuilder = EasyExcel.write(outputStream)
@@ -529,8 +456,6 @@ class ImportExportBenchmarkTest {
         }
     }
 
-    // ---------------------------------------------------------------- fixtures
-
     private void generateFixtures() throws IOException {
         Path dir = Paths.get("target", "bench-fixtures");
         Files.createDirectories(dir);
@@ -556,7 +481,6 @@ class ImportExportBenchmarkTest {
         notes.add("fixtures generated in " + millis + " ms under target/bench-fixtures");
     }
 
-    /** 20 plain, unquoted values for one row, in DATA_COLUMNS order. */
     private static List<String> plainValues(int row) {
         List<String> values = new ArrayList<>(DATA_COLUMNS.size());
         values.add("v01-" + row);
@@ -582,7 +506,6 @@ class ImportExportBenchmarkTest {
         return values;
     }
 
-    /** RFC4180 escaping so JSON columns containing commas or quotes survive a CSV reader. */
     private static String csvField(String value) {
         if (value.indexOf(',') >= 0 || value.indexOf('"') >= 0 || value.indexOf('\n') >= 0) {
             return '"' + value.replace("\"", "\"\"") + '"';
@@ -621,7 +544,6 @@ class ImportExportBenchmarkTest {
         return (index >= 8 && index <= 13) || index == 19;
     }
 
-    /** SQL text values are quoted; numeric and boolean columns are emitted raw. */
     private static String insertSql(String table, int row) {
         List<String> values = plainValues(row);
         StringBuilder sb = new StringBuilder(384);
@@ -640,12 +562,6 @@ class ImportExportBenchmarkTest {
         return sb.append(')').toString();
     }
 
-    // ---------------------------------------------------------------- schema helpers
-
-    /**
-     * Fixture loading only, never measured: inserts every row through a connection whose URL turns
-     * on rewriteBatchedStatements so the driver sends multi row INSERT statements.
-     */
     private void seedWideTable() throws SQLException {
         String seedUrl = JDBC_URL.replace("rewriteBatchedStatements=false", "rewriteBatchedStatements=true");
         long start = System.nanoTime();
@@ -676,8 +592,6 @@ class ImportExportBenchmarkTest {
         }
     }
 
-    // ---------------------------------------------------------------- status instrumentation
-
     private Map<String, Long> sessionStatus() throws SQLException {
         Map<String, Long> status = new LinkedHashMap<>();
         try (Statement statement = connection.createStatement();
@@ -690,7 +604,6 @@ class ImportExportBenchmarkTest {
                 try {
                     status.put(name, Long.parseLong(rs.getString(2)));
                 } catch (NumberFormatException ignored) {
-                    // non numeric session variable, not needed here
                 }
             }
         }
@@ -709,17 +622,10 @@ class ImportExportBenchmarkTest {
         return delta;
     }
 
-    /**
-     * Questions counts every statement the client sent on this session, including the trailing
-     * SHOW SESSION STATUS that produced the "after" reading, so the round trips attributable to the
-     * measured phase are Questions - 1.
-     */
     private static long roundTripsOf(Map<String, Long> status) {
         Long questions = status.get("Questions");
         return questions == null ? -1L : Math.max(0L, questions - 1L);
     }
-
-    // ---------------------------------------------------------------- heap sampling
 
     private static final class HeapPeakSampler {
 
@@ -738,7 +644,6 @@ class ImportExportBenchmarkTest {
                 try {
                     pool.resetPeakUsage();
                 } catch (UnsupportedOperationException ignored) {
-                    // pool does not support peak tracking
                 }
             }
             running = true;
@@ -780,7 +685,6 @@ class ImportExportBenchmarkTest {
                     try {
                         peak = Math.max(peak, pool.getPeakUsage().getUsed());
                     } catch (UnsupportedOperationException ignored) {
-                        // ignore
                     }
                 }
             }
@@ -788,10 +692,6 @@ class ImportExportBenchmarkTest {
         }
     }
 
-    /**
-     * The executor notifies statement creation immediately after prepareStatement(), so the
-     * fetch size is sampled again on close: that is the value the statement actually ran with.
-     */
     private static final class CapturingStatementListener implements ISqlExecutionStatementListener {
 
         private final AtomicInteger created = new AtomicInteger();
@@ -807,7 +707,6 @@ class ImportExportBenchmarkTest {
             try {
                 fetchSizesAtCreate.add(statement.getFetchSize());
             } catch (SQLException ignored) {
-                // some drivers reject getFetchSize on a closed statement
             }
         }
 
@@ -817,11 +716,9 @@ class ImportExportBenchmarkTest {
             try {
                 fetchSizesAtClose.add(statement.getFetchSize());
             } catch (SQLException ignored) {
-                // ignore
             }
         }
 
-        /** Fetch sizes observed while the statements lived; union of the create and close samples. */
         Set<Integer> fetchSizes() {
             Set<Integer> observed = ConcurrentHashMap.newKeySet();
             observed.addAll(fetchSizesAtCreate);
@@ -841,8 +738,6 @@ class ImportExportBenchmarkTest {
             return statementClasses;
         }
     }
-
-    // ---------------------------------------------------------------- reporting
 
     private record BenchResult(String scene, long rows, long elapsedNanos, long peakHeapBytes,
             long artifactBytes, long roundTrips, String detail, Map<String, Long> status) {
@@ -902,8 +797,6 @@ class ImportExportBenchmarkTest {
         md.append("\n往返次数 = Questions 差值 - 1（减掉读取 after 值本身的那次 SHOW SESSION STATUS）。\n");
         return md.toString();
     }
-
-    // ---------------------------------------------------------------- small helpers
 
     private static String env(String key, String fallback) {
         String value = System.getenv(key);

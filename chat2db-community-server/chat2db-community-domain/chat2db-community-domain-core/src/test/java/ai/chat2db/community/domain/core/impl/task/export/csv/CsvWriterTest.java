@@ -12,12 +12,6 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
-/**
- * Byte level checks for the CSV layout that replaced EasyExcel. The expected bytes are the bytes
- * EasyExcel produced through {@code CSVFormat.DEFAULT}: UTF-8 BOM, comma delimiter, CRLF records,
- * minimal quoting with doubled inner quotes, and empty fields for null values.
- * {@code CsvWriterEasyExcelCompatibilityTest} verifies these expectations against EasyExcel itself.
- */
 class CsvWriterTest {
 
     private static final byte[] UTF8_BOM = {(byte) 0xEF, (byte) 0xBB, (byte) 0xBF};
@@ -108,7 +102,6 @@ class CsvWriterTest {
             writer.writeRow(List.of("1", "值;内"));
         }
 
-        // No byte order mark for a non-UTF-8 file: it would be read as mojibake by a GBK reader.
         assertEquals("id;名称\r\n1;\"值;内\"\r\n", output.toString(Charset.forName("GBK")));
     }
 

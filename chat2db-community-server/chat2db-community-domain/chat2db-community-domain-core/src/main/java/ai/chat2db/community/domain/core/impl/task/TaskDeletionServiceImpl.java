@@ -47,6 +47,15 @@ public class TaskDeletionServiceImpl implements TaskDeletionService {
 
     @Override
     public synchronized void delete(Task task) {
+        delete(task, true);
+    }
+
+    @Override
+    public synchronized void deleteForRetention(Task task) {
+        delete(task, !TaskRetentionService.isUserOwnedExportArtifact(task, artifacts));
+    }
+
+    private void delete(Task task, boolean deletePrimaryArtifact) {
         if (storage.get(task.getId()).isEmpty()) {
             throw new DataNotFoundException();
         }
@@ -55,7 +64,7 @@ public class TaskDeletionServiceImpl implements TaskDeletionService {
             PendingTaskDeletion deletion = pending.stream()
                     .filter(entry -> Objects.equals(entry.getTaskId(), task.getId())).findFirst().orElse(null);
             if (deletion == null) {
-                deletion = PendingTaskDeletion.create(task);
+                deletion = PendingTaskDeletion.create(task, deletePrimaryArtifact);
                 pending.add(deletion);
             }
             if (!attemptDeletion(pending, deletion)) {
@@ -109,8 +118,6 @@ public class TaskDeletionServiceImpl implements TaskDeletionService {
             if (deletion.hasArtifact()) {
                 artifacts.stageForDeletion(deletion.originalFile(), deletion.stagedFile());
             }
-            // The rejected-rows file is owned by the task just like the primary artifact; deleting
-            // the task is the cleanup entry point for both.
             if (deletion.hasErrorArtifact()) {
                 artifacts.stageForDeletion(deletion.errorArtifactFile(), deletion.stagedErrorArtifactFile());
             }
@@ -118,18 +125,22 @@ public class TaskDeletionServiceImpl implements TaskDeletionService {
                 throw new IOException("Task is not terminal: " + deletion.getTaskId());
             }
         }
-        // The original filename may now belong to a newer export; only delete the staged file.
         if (deletion.hasArtifact()) {
             Files.deleteIfExists(deletion.stagedFile());
         }
         if (deletion.hasErrorArtifact()) {
             Files.deleteIfExists(deletion.stagedErrorArtifactFile());
         }
-        // A deleted task can no longer be resumed, so its staged upload is free again and no
-        // longer kept alive by the claim that protected it during the import.
-        if (deletion.getImportFileId() != null && importFileStagingService != null) {
+        if (deletion.getImportFileId() != null && importFileStagingService != null
+                && !isImportFileReferencedByRemainingTask(deletion.getImportFileId(), deletion.getTaskId())) {
             importFileStagingService.release(deletion.getImportFileId());
         }
+    }
+
+    private boolean isImportFileReferencedByRemainingTask(String importFileId, Long deletedTaskId) {
+        return storage.listTasksForRecovery().stream()
+                .filter(task -> task != null && !Objects.equals(task.getId(), deletedTaskId))
+                .anyMatch(task -> Objects.equals(importFileId, PendingTaskDeletion.importFileId(task)));
     }
 
     private boolean isComplete(PendingTaskDeletion deletion) {

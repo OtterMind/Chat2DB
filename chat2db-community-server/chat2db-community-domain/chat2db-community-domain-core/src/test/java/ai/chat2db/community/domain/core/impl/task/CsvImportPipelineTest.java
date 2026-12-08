@@ -176,9 +176,6 @@ class CsvImportPipelineTest {
 
             assertThrows(TaskExecutionException.class, () -> new CSVImporter().run(spec, contextFor(spec)));
 
-            // Writes are batch-granular since the import path uses JDBC batches: the driver applies
-            // the statements it can and reports the duplicate afterwards. The invariant under test is
-            // that the task still fails, so no row is skipped silently.
             assertEquals(List.of(1, 2), importedIds(), "ordinary import keeps the applied batch rows: " + mode);
             assertTrue(connection.getAutoCommit());
         }
@@ -196,14 +193,12 @@ class CsvImportPipelineTest {
         new CSVImporter().run(spec, contextFor(spec));
 
         assertEquals(2001, importedIds().size());
-        // Progress is reported once per executed batch; the message carries the processed row count.
         assertEquals(List.of(1000L, 2000L, 2001L), storage.progressUpdates.stream()
                 .filter(progress -> "IMPORTING".equals(progress.getStage()))
                 .map(progress -> Long.parseLong(progress.getMessage().split(" ")[1])).toList());
         assertEquals(List.of(47, 50, 50), storage.progressUpdates.stream()
                 .filter(progress -> "IMPORTING".equals(progress.getStage()))
                 .map(TaskProgress::getProgress).toList());
-        // Batch events are throttled to one per second, and the first executed batch is the one kept.
         assertEquals(List.of(1000), storage.events.stream()
                 .filter(event -> "BATCH_EXECUTED".equals(event.getCode()) && event.getDetails() != null
                         && event.getDetails().containsKey("statementCount"))

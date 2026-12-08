@@ -1,11 +1,16 @@
 package ai.chat2db.community.domain.core.impl.task;
 
+import ai.chat2db.community.domain.api.model.task.ExportTaskSpec;
 import ai.chat2db.community.domain.api.model.task.Task;
 import ai.chat2db.community.domain.api.model.task.TaskStatus;
+import ai.chat2db.community.domain.api.model.task.TaskType;
+import ai.chat2db.community.domain.api.service.task.ArtifactService;
 import ai.chat2db.community.domain.api.service.task.TaskDeletionService;
 import ai.chat2db.community.domain.api.service.task.TaskStorage;
+import com.alibaba.fastjson2.JSON;
 import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -45,6 +50,8 @@ public class TaskRetentionService {
 
     private final TaskDeletionService deletions;
 
+    private final ArtifactService artifacts;
+
     private final Duration retention;
 
     private final int maxTerminalTasks;
@@ -54,19 +61,24 @@ public class TaskRetentionService {
     private final Clock clock;
 
     @Autowired
-    public TaskRetentionService(TaskStorage storage, TaskDeletionService deletions,
+    public TaskRetentionService(TaskStorage storage, TaskDeletionService deletions, ArtifactService artifacts,
             @Value("${chat2db.task.retention-days:30}") long retentionDays,
             @Value("${chat2db.task.max-terminal-tasks:500}") int maxTerminalTasks,
             @Value("${chat2db.task.artifact-budget-bytes:2147483648}") long artifactBudgetBytes) {
-        this(storage, deletions, Duration.ofDays(Math.max(0L, retentionDays)), maxTerminalTasks,
+        this(storage, deletions, artifacts, Duration.ofDays(Math.max(0L, retentionDays)), maxTerminalTasks,
                 artifactBudgetBytes, Clock.systemUTC());
     }
 
-    /** Test seam with explicit limits, so the boundaries do not need a 30-day wait. */
     TaskRetentionService(TaskStorage storage, TaskDeletionService deletions, Duration retention,
             int maxTerminalTasks, long artifactBudgetBytes, Clock clock) {
+        this(storage, deletions, new ArtifactServiceImpl(), retention, maxTerminalTasks, artifactBudgetBytes, clock);
+    }
+
+    TaskRetentionService(TaskStorage storage, TaskDeletionService deletions, ArtifactService artifacts,
+            Duration retention, int maxTerminalTasks, long artifactBudgetBytes, Clock clock) {
         this.storage = storage;
         this.deletions = deletions;
+        this.artifacts = artifacts == null ? new ArtifactServiceImpl() : artifacts;
         this.retention = retention;
         this.maxTerminalTasks = maxTerminalTasks;
         this.artifactBudgetBytes = artifactBudgetBytes;
@@ -93,15 +105,13 @@ public class TaskRetentionService {
             return;
         }
         List<Task> selected = selectForDeletion(terminalTasks, clock.millis(), retention,
-                maxTerminalTasks, artifactBudgetBytes);
+                maxTerminalTasks, artifactBudgetBytes, artifacts);
         int deleted = 0;
         for (Task task : selected) {
             try {
-                deletions.delete(task);
+                deletions.deleteForRetention(task);
                 deleted++;
             } catch (RuntimeException e) {
-                // The deletion queue keeps a failed removal for a later retry; one bad task must
-                // not stop the cleanup of the others.
                 log.warn("Could not delete expired task {}", task.getId(), e);
             }
         }
@@ -110,12 +120,14 @@ public class TaskRetentionService {
         }
     }
 
-    /**
-     * Pure selection step: retention first, then the oldest tasks until both the count and the
-     * artifact-byte limits are met. Non-terminal tasks never enter the result.
-     */
     static List<Task> selectForDeletion(List<Task> tasks, long nowMillis, Duration retention,
             int maxTerminalTasks, long artifactBudgetBytes) {
+        return selectForDeletion(tasks, nowMillis, retention, maxTerminalTasks, artifactBudgetBytes,
+                new ArtifactServiceImpl());
+    }
+
+    static List<Task> selectForDeletion(List<Task> tasks, long nowMillis, Duration retention,
+            int maxTerminalTasks, long artifactBudgetBytes, ArtifactService artifacts) {
         List<Task> ordered = tasks.stream()
                 .filter(task -> task.getId() != null && task.getStatus() != null
                         && TaskStatus.isTerminal(task.getStatus()))
@@ -144,7 +156,7 @@ public class TaskRetentionService {
         if (artifactBudgetBytes > 0) {
             long total = ordered.stream()
                     .filter(task -> !selected.contains(task.getId()))
-                    .mapToLong(TaskRetentionService::artifactBytes)
+                    .mapToLong(task -> artifactBytes(task, artifacts))
                     .sum();
             if (total > artifactBudgetBytes) {
                 for (Task task : ordered) {
@@ -152,7 +164,7 @@ public class TaskRetentionService {
                         break;
                     }
                     if (selected.add(task.getId())) {
-                        total -= artifactBytes(task);
+                        total -= artifactBytes(task, artifacts);
                     }
                 }
             }
@@ -178,12 +190,63 @@ public class TaskRetentionService {
     }
 
     static long artifactBytes(Task task) {
-        long total = fileSize(task.getArtifactId());
+        return artifactBytes(task, new ArtifactServiceImpl());
+    }
+
+    static long artifactBytes(Task task, ArtifactService artifacts) {
+        long total = isUserOwnedExportArtifact(task, artifacts) ? 0L : fileSize(task.getArtifactId());
         if (task.getErrorArtifactId() != null
                 && !task.getErrorArtifactId().equals(task.getArtifactId())) {
             total += fileSize(task.getErrorArtifactId());
         }
         return total;
+    }
+
+    static boolean isUserOwnedExportArtifact(Task task, ArtifactService artifacts) {
+        if (task == null || StringUtils.isBlank(task.getArtifactId())) {
+            return false;
+        }
+        Path artifact;
+        try {
+            artifact = Path.of(task.getArtifactId()).toAbsolutePath().normalize();
+        } catch (RuntimeException e) {
+            return false;
+        }
+        if (artifact.startsWith(ArtifactServiceImpl.downloadsDirectory())) {
+            return true;
+        }
+        ExportTaskSpec exportSpec = parseExportSpec(task.getSpecJson());
+        if (exportSpec != null && StringUtils.isNotBlank(exportSpec.getExportPath())) {
+            try {
+                Path exportPath = Path.of(exportSpec.getExportPath()).toAbsolutePath().normalize();
+                if (artifact.startsWith(exportPath)) {
+                    return true;
+                }
+            } catch (RuntimeException ignored) {
+            }
+        }
+        if (isExportTask(task.getType())) {
+            ArtifactService service = artifacts == null ? new ArtifactServiceImpl() : artifacts;
+            return !service.isInternalArtifact(task.getArtifactId());
+        }
+        return false;
+    }
+
+    private static boolean isExportTask(String type) {
+        return TaskType.QUERY_RESULT_EXPORT.name().equals(type)
+                || TaskType.SQL_EXPORT.name().equals(type)
+                || TaskType.TABLE_DATA_EXPORT.name().equals(type);
+    }
+
+    private static ExportTaskSpec parseExportSpec(String specJson) {
+        if (StringUtils.isBlank(specJson)) {
+            return null;
+        }
+        try {
+            return JSON.parseObject(specJson, ExportTaskSpec.class);
+        } catch (RuntimeException ignored) {
+            return null;
+        }
     }
 
     private static long fileSize(String path) {

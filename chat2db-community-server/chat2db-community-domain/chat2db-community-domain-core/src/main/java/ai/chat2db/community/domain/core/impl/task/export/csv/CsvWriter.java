@@ -11,18 +11,8 @@ import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 
-/**
- * Writes CSV rows with the byte layout of the EasyExcel CSV path it replaced: a leading UTF-8 byte
- * order mark, comma delimiter, {@code \r\n} record separator, minimal quoting with doubled inner
- * quotes, and empty fields for null values. {@code CsvWriterEasyExcelCompatibilityTest} verifies
- * the bytes against EasyExcel itself, so the layout is evidence, not a claim.
- */
 public final class CsvWriter implements Closeable {
 
-    /**
-     * Export rows arrive one at a time; a large buffer keeps the file writes proportional to the
-     * exported data instead of the row count.
-     */
     public static final int BUFFER_SIZE = 128 * 1024;
 
     private static final byte[] UTF8_BOM = {(byte) 0xEF, (byte) 0xBB, (byte) 0xBF};
@@ -39,7 +29,6 @@ public final class CsvWriter implements Closeable {
 
     private final char delimiter;
 
-    /** UTF-8 with a comma: the layout this writer replaced, byte for byte. */
     public CsvWriter(OutputStream outputStream) {
         this(outputStream, StandardCharsets.UTF_8, DEFAULT_DELIMITER);
     }
@@ -62,11 +51,6 @@ public final class CsvWriter implements Closeable {
         this.writer = new BufferedWriter(new OutputStreamWriter(outputStream, charset), BUFFER_SIZE);
     }
 
-    /**
-     * Writes the header row only when the export is configured to contain one, mirroring the
-     * {@code containsHeader} switch of the export task spec. The byte order mark is written by the
-     * constructor, independently of this switch.
-     */
     public void writeHeader(List<String> header, boolean containsHeader) throws IOException {
         if (containsHeader) {
             writeRow(header);
@@ -94,11 +78,9 @@ public final class CsvWriter implements Closeable {
 
     private void writeField(String value, boolean firstField) throws IOException {
         if (value == null) {
-            // A null value is an empty field and is never quoted.
             return;
         }
         if (value.isEmpty()) {
-            // An empty first field must be quoted, otherwise the record looks like a blank line.
             if (firstField) {
                 writer.write(QUOTE);
                 writer.write(QUOTE);
