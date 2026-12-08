@@ -10,27 +10,14 @@ import java.sql.Clob;
 import java.sql.SQLException;
 import java.util.Arrays;
 
-/**
- * Encodes a leased text value while the client reads it. Only the bytes a slice still needs are kept, so paging through
- * a value whose size is independent of the heap costs the requested window; a value nobody opens is never transferred
- * at all.
- */
 @Slf4j
 final class CursorTextReader {
 
     private static final int COPY_BUFFER_BYTES = 8192;
 
-    /**
-     * Longest UTF-8 encoding of one character.
-     */
     private static final int UTF8_MAX_BYTES_PER_CHARACTER = 4;
 
     private final Clob clob;
-    /**
-     * Encoded bytes the caller has not taken yet: the live window is {@code buffer[start, end)} and its first byte
-     * sits at {@link #windowStart} in the value. Dropping a handed out prefix only moves {@code start}, so paging
-     * never moves the bytes that are still to come.
-     */
     private byte[] buffer = new byte[COPY_BUFFER_BYTES];
     private int start;
     private int end;
@@ -43,24 +30,29 @@ final class CursorTextReader {
         this.clob = clob;
     }
 
-    synchronized byte[] slice(long offset, int limit) {
+    record SliceResult(byte[] bytes, long nextOffset, long knownSizeBytes, boolean complete) {
+    }
+
+    synchronized SliceResult slice(long offset, int limit) {
         long wanted = Math.max(0L, offset);
         if (wanted < windowStart) {
-            // A window that was already handed out is read again from the start of the value
             restart();
         }
-        // One complete character beyond the window, so the slice can end on a boundary
-        fillTo(wanted + limit + UTF8_MAX_BYTES_PER_CHARACTER);
+        long targetBytes = wanted > Long.MAX_VALUE - limit - UTF8_MAX_BYTES_PER_CHARACTER
+                ? Long.MAX_VALUE
+                : wanted + limit + UTF8_MAX_BYTES_PER_CHARACTER;
+        fillTo(wanted, targetBytes);
         discardBefore(wanted);
         int from = (int) Math.min(available(), Math.max(0L, wanted - windowStart));
         int to = Math.min(available(), from + limit);
-        // A slice always ends on a character boundary, so callers can concatenate the bytes and decode once
         while (to > from && to < available() && (buffer[start + to] & 0xC0) == 0x80) {
             to--;
         }
         byte[] slice = Arrays.copyOfRange(buffer, start + from, start + to);
         discardBefore(windowStart + to);
-        return slice;
+        long knownSize = knownSizeBytes();
+        long nextOffset = wanted + slice.length;
+        return new SliceResult(slice, nextOffset, knownSize, complete);
     }
 
     synchronized boolean isComplete() {
@@ -71,14 +63,14 @@ final class CursorTextReader {
         return windowStart + available();
     }
 
+    synchronized int bufferCapacity() {
+        return buffer.length;
+    }
+
     private int available() {
         return end - start;
     }
 
-    /**
-     * Drops the bytes before an offset that was already handed out. Everything before the first byte a caller can
-     * still ask for is garbage once the value is longer than the windows that were served.
-     */
     private void discardBefore(long offset) {
         long droppable = offset - windowStart;
         if (droppable <= 0) {
@@ -90,14 +82,14 @@ final class CursorTextReader {
         }
         start += drop;
         windowStart += drop;
-        if (start >= buffer.length / 2) {
+        if (start == end) {
+            start = 0;
+            end = 0;
+        } else if (start >= buffer.length / 2) {
             compact();
         }
     }
 
-    /**
-     * Moves the live window to the front so the buffer can be reused for the bytes still to come.
-     */
     private void compact() {
         if (start == 0) {
             return;
@@ -108,10 +100,6 @@ final class CursorTextReader {
         end = available;
     }
 
-    /**
-     * Starts over from the first character. Only a caller that asks for an offset this reader already dropped pays
-     * for it, and it costs a pass over the value instead of holding the whole of it.
-     */
     private void restart() {
         closeReader();
         reader = null;
@@ -134,7 +122,8 @@ final class CursorTextReader {
         }
     }
 
-    private void fillTo(long targetBytes) {
+    private void fillTo(long discardOffset, long targetBytes) {
+        discardBefore(discardOffset);
         if (complete || knownSizeBytes() >= targetBytes) {
             return;
         }
@@ -146,16 +135,17 @@ final class CursorTextReader {
             while (knownSizeBytes() < targetBytes) {
                 int read = reader.read(characters);
                 if (read < 0) {
-                    // A high surrogate the value ends on is emitted by its own read, like a one pass read would
                     if (pendingHighSurrogate != 0) {
                         appendCharacters(String.valueOf(pendingHighSurrogate));
                         pendingHighSurrogate = 0;
                     }
+                    discardBefore(discardOffset);
                     complete = true;
                     return;
                 }
                 if (read > 0) {
                     append(characters, read);
+                    discardBefore(discardOffset);
                 }
             }
         } catch (IOException | SQLException e) {
@@ -163,10 +153,6 @@ final class CursorTextReader {
         }
     }
 
-    /**
-     * Encodes one chunk of characters, holding back a surrogate split across two reads so it is never turned into a
-     * replacement character.
-     */
     private void append(char[] characters, int length) {
         String text = new String(characters, 0, length);
         if (pendingHighSurrogate != 0) {

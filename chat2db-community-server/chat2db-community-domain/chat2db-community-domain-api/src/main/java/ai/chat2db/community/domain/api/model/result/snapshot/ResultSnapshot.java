@@ -100,6 +100,21 @@ public class ResultSnapshot {
         cursorHolds.clear();
     }
 
+    public void touchCursorHolds() {
+        for (ResultCursorHold hold : cursorHolds) {
+            hold.touch();
+        }
+    }
+
+    public boolean hasExpiredCursorHold() {
+        for (ResultCursorHold hold : cursorHolds) {
+            if (!hold.isAlive()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public static long cellKey(int rowIndex, int columnIndex) {
         return ((long) rowIndex << 32) | (columnIndex & 0xffffffffL);
     }

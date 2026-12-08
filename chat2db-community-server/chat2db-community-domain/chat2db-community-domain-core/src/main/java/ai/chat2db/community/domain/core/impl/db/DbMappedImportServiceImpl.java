@@ -132,7 +132,6 @@ public class DbMappedImportServiceImpl implements IDbMappedImportService {
         return columnName.toUpperCase(Locale.ROOT);
     }
 
-    /** Resolves the duplicate policy; an unknown value is rejected instead of silently defaulting. */
     private static String duplicatePolicy(String requested) {
         try {
             return ImportDuplicatePolicy.from(requested).name();
@@ -141,7 +140,6 @@ public class DbMappedImportServiceImpl implements IDbMappedImportService {
         }
     }
 
-    /** Resolves the failure policy with the same rules as the duplicate policy. */
     private static String failurePolicy(String requested) {
         try {
             return ImportFailurePolicy.from(requested).name();

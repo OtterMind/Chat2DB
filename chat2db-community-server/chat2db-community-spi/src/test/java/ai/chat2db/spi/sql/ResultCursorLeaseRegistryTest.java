@@ -9,6 +9,8 @@ import java.lang.reflect.Proxy;
 import java.sql.Connection;
 import java.sql.Statement;
 import java.util.Date;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -17,10 +19,6 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/**
- * Covers the cursor a leased large value reads from: it stays open while a snapshot holds it, and it is closed exactly
- * once when the last hold is gone.
- */
 class ResultCursorLeaseRegistryTest {
 
     @AfterEach
@@ -110,7 +108,6 @@ class ResultCursorLeaseRegistryTest {
         ResultCursorLeaseRegistry.begin(connectInfo, statement(firstClosed));
         assertNotNull(ResultCursorLeaseRegistry.holdForCurrentExecution());
 
-        // The idle sweep can give a lease up while the request that announced it still runs
         ResultCursorLeaseRegistry.evictIdle(
                 System.currentTimeMillis() + ResultCursorLeaseRegistry.IDLE_TIMEOUT_MS + 1000L);
         assertTrue(firstClosed.get(), "the idle lease closes its own cursor");
@@ -149,6 +146,35 @@ class ResultCursorLeaseRegistryTest {
         assertEquals(1, closed, "a lease nobody reads from is closed");
         assertTrue(statementClosed.get(), "the cursor of an idle lease is closed");
         assertEquals(0, ResultCursorLeaseRegistry.openLeases());
+    }
+
+    @Test
+    void closingSeparateLeasesForOnePooledConnectionReturnsItOnce() throws Exception {
+        long dataSourceId = 9001L;
+        ConnectInfo connectInfo = connectInfo(connection(new AtomicBoolean()));
+        connectInfo.setDataSourceId(dataSourceId);
+        connectInfo.setDbType("H2");
+        connectInfo.setDatabaseName("lease_pool_once");
+        connectInfo.updatePoolGeneration(ConnectionPool.currentGeneration(dataSourceId));
+        LinkedBlockingQueue<ConnectInfo> queue = ConnectionPool.getOrCreateConnectionQueue(
+                dataSourceId, connectInfo.getKey());
+        queue.clear();
+
+        ResultCursorLeaseRegistry.begin(connectInfo, statement(new AtomicBoolean()));
+        ResultCursorHold first = ResultCursorLeaseRegistry.holdForCurrentExecution();
+        ResultCursorLeaseRegistry.end();
+
+        ResultCursorLeaseRegistry.begin(connectInfo, statement(new AtomicBoolean()));
+        ResultCursorHold second = ResultCursorLeaseRegistry.holdForCurrentExecution();
+        ResultCursorLeaseRegistry.end();
+
+        first.close();
+        assertEquals(0, queue.size(), "connection must stay held while another lease still uses it");
+
+        second.close();
+        assertEquals(1, queue.size(), "pooled connection must be returned only once");
+        assertEquals(0, ResultCursorLeaseRegistry.openLeases());
+        queue.clear();
     }
 
     private static ConnectInfo connectInfo(Connection connection) {

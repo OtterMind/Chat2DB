@@ -31,11 +31,7 @@ public class DbCellValueServiceImpl implements IDbCellValueService {
 
     private final ObjectProvider<IResultSnapshotStore> snapshotStoreProvider;
 
-    /**
-     * Last translated character offset per cell. Plain text reads address content by character offset while the
-     * snapshot is byte addressed, so without a checkpoint every chunk of a sequential read would rescan the prefix.
-     */
-    private final Map<String, long[]> characterByteCheckpoints = new ConcurrentHashMap<>();
+    private final Map<String, CharacterReadState> characterReadStates = new ConcurrentHashMap<>();
 
     public DbCellValueServiceImpl() {
         this(null);
@@ -86,46 +82,47 @@ public class DbCellValueServiceImpl implements IDbCellValueService {
         return prepareSnapshotDownload(snapshotStore, reference, format);
     }
 
-    /**
-     * Reads one chunk straight from the result snapshot. Text offsets are byte offsets for encoded formats and
-     * character offsets otherwise, matching what the previous database backed implementation returned.
-     */
     private CellValueChunk readSnapshotChunk(IResultSnapshotStore snapshotStore, LargeValueReference reference,
                                              long offset, int limit, CellValueFormatEnum format) {
         int rowIndex = reference.getRowIndex() == null ? 0 : reference.getRowIndex();
         int columnIndex = reference.getColumnIndex() == null ? 0 : reference.getColumnIndex();
         LargeValueTypeEnum valueType = LargeValueTypeEnum.resolveForRead(reference.getColumnType(),
                 reference.getSqlType(), reference.getValueType());
-        // Auto keeps the historical behaviour: plain text for text values, hex for binary ones. Only the reported
-        // encoding has to name what is really produced instead of echoing "auto".
         CellValueFormatEnum effectiveFormat = format.forRead();
         boolean encodedFormat = format.isEncoded();
         boolean binaryLike = valueType.isBinaryLike();
-        boolean characterOffsets = !binaryLike && !encodedFormat;
-        SnapshotReadChunk chunk = snapshotStore.read(reference.getSnapshotId(), rowIndex, columnIndex,
-                characterOffsets
-                        ? characterOffsetToBytes(snapshotStore, reference, rowIndex, columnIndex, offset)
-                        : offset,
-                characterOffsets
-                        ? characterLimitToBytes(snapshotStore, reference, rowIndex, columnIndex, offset, limit)
-                        : limit);
-        byte[] bytes = Base64.getDecoder().decode(chunk.getValue());
         String value;
         long nextOffset;
         String encoding;
-        if (encodedFormat) {
-            value = format.isBase64() ? chunk.getValue() : BaseEncoding.base16().encode(bytes);
-            nextOffset = chunk.getNextOffset();
-            encoding = format.code();
-        } else if (binaryLike) {
-            boolean base64 = effectiveFormat == CellValueFormatEnum.BASE64;
-            value = base64 ? chunk.getValue() : BaseEncoding.base16().encode(bytes);
-            nextOffset = chunk.getNextOffset();
-            encoding = base64 ? CellValueFormatEnum.BASE64.code() : CellValueFormatEnum.HEX.code();
-        } else {
-            value = new String(bytes, DEFAULT_CHARSET);
-            nextOffset = offset + value.length();
+        boolean eof;
+        long sizeBytes;
+        Long sizeChars;
+        if (!binaryLike && !encodedFormat) {
+            CharacterChunkResult characterChunk = readCharacterChunk(snapshotStore, reference, rowIndex, columnIndex,
+                    offset, limit);
+            value = characterChunk.value();
+            nextOffset = characterChunk.nextOffset();
+            eof = characterChunk.eof();
+            sizeBytes = characterChunk.sizeBytes();
+            sizeChars = characterChunk.sizeChars();
             encoding = DEFAULT_CHARSET.name();
+        } else {
+            SnapshotReadChunk chunk = snapshotStore.read(reference.getSnapshotId(), rowIndex, columnIndex, offset,
+                    limit);
+            byte[] bytes = Base64.getDecoder().decode(chunk.getValue());
+            if (encodedFormat) {
+                value = format.isBase64() ? chunk.getValue() : BaseEncoding.base16().encode(bytes);
+                nextOffset = chunk.getNextOffset();
+                encoding = format.code();
+            } else {
+                boolean base64 = effectiveFormat == CellValueFormatEnum.BASE64;
+                value = base64 ? chunk.getValue() : BaseEncoding.base16().encode(bytes);
+                nextOffset = chunk.getNextOffset();
+                encoding = base64 ? CellValueFormatEnum.BASE64.code() : CellValueFormatEnum.HEX.code();
+            }
+            eof = chunk.isEof();
+            sizeBytes = chunk.getSizeBytes();
+            sizeChars = chunk.getSizeChars();
         }
         BinaryContentTypeEnum binaryContentType = binaryLike
                 ? detectSnapshotBinaryContentType(snapshotStore, reference, rowIndex, columnIndex, valueType)
@@ -135,20 +132,15 @@ public class DbCellValueServiceImpl implements IDbCellValueService {
                 .value(value)
                 .offset(offset)
                 .nextOffset(nextOffset)
-                .eof(chunk.isEof())
-                // The snapshot owns the content, so its size is authoritative over the size stored on the token
-                .sizeBytes(chunk.getSizeBytes())
-                .sizeChars(chunk.getSizeChars())
+                .eof(eof)
+                .sizeBytes(sizeBytes)
+                .sizeChars(sizeChars)
                 .encoding(encoding)
                 .contentType(previewContentType(displayMode, binaryContentType))
                 .displayMode(displayMode.code())
                 .build();
     }
 
-    /**
-     * Sniffs the leading bytes of a binary value so images keep their real mime type and extension, like the database
-     * backed read path did.
-     */
     private BinaryContentTypeEnum detectSnapshotBinaryContentType(IResultSnapshotStore snapshotStore,
                                                                  LargeValueReference reference, int rowIndex,
                                                                  int columnIndex, LargeValueTypeEnum valueType) {
@@ -161,102 +153,111 @@ public class DbCellValueServiceImpl implements IDbCellValueService {
                 : detected;
     }
 
-    /**
-     * Byte range of a run of characters in a byte addressed snapshot.
-     *
-     * @param byteOffset byte offset of the first character.
-     * @param byteLength bytes that hold exactly {@code characters} characters.
-     * @param characters characters actually covered (less than requested at the end of the value).
-     */
-    private record CharacterRange(long byteOffset, long byteLength, long characters) {
+    private record CharacterChunkResult(String value, long nextOffset, boolean eof, long sizeBytes, Long sizeChars) {
     }
 
-    private long characterOffsetToBytes(IResultSnapshotStore snapshotStore, LargeValueReference reference, int rowIndex,
-                                        int columnIndex, long characterOffset) {
-        return resolveCharacterRange(snapshotStore, reference, rowIndex, columnIndex, characterOffset, 1).byteOffset();
-    }
+    private static final class CharacterReadState {
+        private long charOffset;
+        private long byteOffset;
+        private byte[] pendingBytes = new byte[0];
+        private boolean sourceEof;
+        private long lastSizeBytes;
+        private Long lastSizeChars;
 
-    private int characterLimitToBytes(IResultSnapshotStore snapshotStore, LargeValueReference reference, int rowIndex,
-                                      int columnIndex, long characterOffset, int characterLimit) {
-        CharacterRange range = resolveCharacterRange(snapshotStore, reference, rowIndex, columnIndex, characterOffset,
-                Math.max(1, characterLimit));
-        return (int) Math.max(1L, range.byteLength());
-    }
-
-    /**
-     * Walks the snapshot window by window and maps a character position to a byte position.
-     * <p>
-     * A window can end in the middle of a multi byte character, so the tail of a window is carried over to the next one
-     * instead of being decoded as a replacement character. Counting characters that way keeps the byte offsets exact no
-     * matter where the store puts its record boundaries.
-     */
-    private CharacterRange resolveCharacterRange(IResultSnapshotStore snapshotStore, LargeValueReference reference,
-                                                 int rowIndex, int columnIndex, long characterOffset,
-                                                 long characterCount) {
-        String checkpointKey = reference.getSnapshotId() + ':' + rowIndex + ':' + columnIndex;
-        long byteOffset = 0L;
-        long charactersSeen = 0L;
-        long[] checkpoint = characterByteCheckpoints.get(checkpointKey);
-        if (checkpoint != null && checkpoint[0] <= characterOffset) {
-            byteOffset = checkpoint[1];
-            charactersSeen = checkpoint[0];
+        private void reset() {
+            charOffset = 0L;
+            byteOffset = 0L;
+            pendingBytes = new byte[0];
+            sourceEof = false;
+            lastSizeBytes = 0L;
+            lastSizeChars = null;
         }
-        byte[] carry = new byte[0];
-        long startByte = -1L;
-        long startCharacter = -1L;
-        long endByte = -1L;
-        while (true) {
-            SnapshotReadChunk window = snapshotStore.read(reference.getSnapshotId(), rowIndex, columnIndex, byteOffset,
-                    MAX_CHUNK_SIZE);
-            byte[] windowBytes = Base64.getDecoder().decode(window.getValue());
-            byte[] combined = new byte[carry.length + windowBytes.length];
-            System.arraycopy(carry, 0, combined, 0, carry.length);
-            System.arraycopy(windowBytes, 0, combined, carry.length, windowBytes.length);
-            long windowStartByte = byteOffset - carry.length;
-            int usable = completeCharacterPrefix(combined);
-            String text = new String(combined, 0, usable, DEFAULT_CHARSET);
-            for (int index = 0; index < text.length(); index++) {
-                long characterIndex = charactersSeen + index;
-                if (characterIndex == characterOffset && startByte < 0) {
-                    startByte = windowStartByte + utf8Length(text, index);
-                    startCharacter = characterIndex;
-                }
-                if (startByte >= 0 && characterIndex == startCharacter + characterCount) {
-                    endByte = windowStartByte + utf8Length(text, index);
-                    break;
-                }
-            }
-            charactersSeen += text.length();
-            if (endByte >= 0) {
-                break;
-            }
-            if (startByte < 0) {
-                rememberCheckpoint(checkpointKey, charactersSeen, windowStartByte + usable);
-            }
-            carry = Arrays.copyOfRange(combined, usable, combined.length);
-            byteOffset = window.getNextOffset();
-            if (windowBytes.length == 0 || window.isEof()) {
-                if (startByte < 0) {
-                    startByte = windowStartByte + usable;
-                    startCharacter = charactersSeen;
-                }
-                endByte = windowStartByte + usable;
-                break;
-            }
-        }
-        long resolvedStart = Math.max(0L, startByte);
-        long resolvedEnd = Math.max(resolvedStart, endByte);
-        if (characterOffset <= 0L) {
-            rememberCheckpoint(checkpointKey, 0L, 0L);
-        }
-        return new CharacterRange(resolvedStart, Math.max(1L, resolvedEnd - resolvedStart),
-                Math.max(0L, charactersSeen - startCharacter));
     }
 
-    /**
-     * @return the length of the longest prefix of {@code bytes} that ends on a character boundary, so decoding the
-     *         prefix can never produce a replacement character for a sequence the window cut in half.
-     */
+    private CharacterChunkResult readCharacterChunk(IResultSnapshotStore snapshotStore, LargeValueReference reference,
+                                                      int rowIndex, int columnIndex, long characterOffset,
+                                                      int characterLimit) {
+        String key = reference.getSnapshotId() + ':' + rowIndex + ':' + columnIndex;
+        if (characterReadStates.size() > 4096) {
+            characterReadStates.clear();
+        }
+        CharacterReadState state = characterReadStates.computeIfAbsent(key, ignored -> new CharacterReadState());
+        synchronized (state) {
+            if (characterOffset < state.charOffset) {
+                state.reset();
+            }
+            boolean touchedStore = false;
+            while (true) {
+                int usable = completeCharacterPrefix(state.pendingBytes);
+                String decoded = new String(state.pendingBytes, 0, usable, DEFAULT_CHARSET);
+                if (state.charOffset < characterOffset) {
+                    if (state.charOffset + decoded.length() <= characterOffset) {
+                        state.charOffset += decoded.length();
+                        state.pendingBytes = Arrays.copyOfRange(state.pendingBytes, usable, state.pendingBytes.length);
+                        if (state.sourceEof) {
+                            if (!touchedStore) {
+                                fetchIntoState(snapshotStore, reference.getSnapshotId(), rowIndex, columnIndex, state, 4);
+                                touchedStore = true;
+                            }
+                            return new CharacterChunkResult("", characterOffset, true,
+                                    state.lastSizeBytes, state.lastSizeChars);
+                        }
+                        int skipBytes = (int) Math.min(MAX_CHUNK_SIZE, Math.max(4L, characterOffset - state.charOffset));
+                        fetchIntoState(snapshotStore, reference.getSnapshotId(), rowIndex, columnIndex, state, skipBytes);
+                        touchedStore = true;
+                        continue;
+                    }
+                    int skipChars = (int) (characterOffset - state.charOffset);
+                    int skipBytes = utf8Length(decoded, skipChars);
+                    state.pendingBytes = Arrays.copyOfRange(state.pendingBytes, skipBytes, state.pendingBytes.length);
+                    state.charOffset = characterOffset;
+                    continue;
+                }
+                if (decoded.length() >= characterLimit || state.sourceEof) {
+                    if (!touchedStore) {
+                        fetchIntoState(snapshotStore, reference.getSnapshotId(), rowIndex, columnIndex, state, 4);
+                        touchedStore = true;
+                        usable = completeCharacterPrefix(state.pendingBytes);
+                        decoded = new String(state.pendingBytes, 0, usable, DEFAULT_CHARSET);
+                    }
+                    int endChar = Math.min(decoded.length(), characterLimit);
+                    if (endChar > 1 && endChar < decoded.length()
+                            && Character.isHighSurrogate(decoded.charAt(endChar - 1))
+                            && Character.isLowSurrogate(decoded.charAt(endChar))) {
+                        endChar--;
+                    }
+                    String chunkText = decoded.substring(0, endChar);
+                    int consumedBytes = utf8Length(decoded, endChar);
+                    state.pendingBytes = Arrays.copyOfRange(state.pendingBytes, consumedBytes, state.pendingBytes.length);
+                    state.charOffset += endChar;
+                    boolean eof = state.sourceEof && state.pendingBytes.length == 0;
+                    return new CharacterChunkResult(chunkText, characterOffset + chunkText.length(), eof,
+                            state.lastSizeBytes, state.lastSizeChars);
+                }
+                int remainingChars = Math.max(1, characterLimit - decoded.length());
+                int requestBytes = (int) Math.min(MAX_CHUNK_SIZE, Math.max(4L, remainingChars));
+                fetchIntoState(snapshotStore, reference.getSnapshotId(), rowIndex, columnIndex, state, requestBytes);
+                touchedStore = true;
+            }
+        }
+    }
+
+    private void fetchIntoState(IResultSnapshotStore snapshotStore, String snapshotId, int rowIndex, int columnIndex,
+                                CharacterReadState state, int requestBytes) {
+        SnapshotReadChunk chunk = snapshotStore.read(snapshotId, rowIndex, columnIndex, state.byteOffset, requestBytes);
+        byte[] chunkBytes = Base64.getDecoder().decode(chunk.getValue());
+        if (chunkBytes.length > 0) {
+            byte[] combined = new byte[state.pendingBytes.length + chunkBytes.length];
+            System.arraycopy(state.pendingBytes, 0, combined, 0, state.pendingBytes.length);
+            System.arraycopy(chunkBytes, 0, combined, state.pendingBytes.length, chunkBytes.length);
+            state.pendingBytes = combined;
+        }
+        state.byteOffset = chunk.getNextOffset();
+        state.sourceEof = chunk.isEof() || chunkBytes.length == 0;
+        state.lastSizeBytes = chunk.getSizeBytes();
+        state.lastSizeChars = chunk.getSizeChars();
+    }
+
     private static int completeCharacterPrefix(byte[] bytes) {
         for (int trailing = 1; trailing <= 3 && trailing <= bytes.length; trailing++) {
             byte value = bytes[bytes.length - trailing];
@@ -288,13 +289,6 @@ public class DbCellValueServiceImpl implements IDbCellValueService {
         return endExclusive <= 0 ? 0 : text.substring(0, endExclusive).getBytes(DEFAULT_CHARSET).length;
     }
 
-    private void rememberCheckpoint(String key, long characterOffset, long byteOffset) {
-        if (characterByteCheckpoints.size() > 4096) {
-            characterByteCheckpoints.clear();
-        }
-        characterByteCheckpoints.put(key, new long[]{characterOffset, byteOffset});
-    }
-
     private CellValueDownload prepareSnapshotDownload(IResultSnapshotStore snapshotStore, LargeValueReference reference,
                                                       String format) {
         int rowIndex = reference.getRowIndex() == null ? 0 : reference.getRowIndex();
@@ -318,9 +312,6 @@ public class DbCellValueServiceImpl implements IDbCellValueService {
                 .build();
     }
 
-    /**
-     * Streams snapshot content in the requested download format without loading the whole value into memory.
-     */
     private static final class SnapshotContentInputStream extends InputStream {
 
         private final IResultSnapshotStore snapshotStore;
@@ -342,7 +333,6 @@ public class DbCellValueServiceImpl implements IDbCellValueService {
             this.rowIndex = rowIndex;
             this.columnIndex = columnIndex;
             this.outputFormat = outputFormat;
-            // A download can outlive the handle that started it, so it keeps the content alive until it is done
             snapshotStore.hold(snapshotId);
         }
 

@@ -89,7 +89,6 @@ class JDBCDataValueLargeCellTest {
 
     @Test
     void keepsTheTextItReadSoTheCaptureDoesNotReadTheValueAgain() {
-        // The summary starts above one million characters, which is where the driver stream is consumed
         String text = "长".repeat(1_100_000);
         AtomicInteger streamOpens = new AtomicInteger();
         JDBCDataValue value = new JDBCDataValue(characterStreamResultSet(text, streamOpens),
@@ -101,7 +100,6 @@ class JDBCDataValueLargeCellTest {
         ResultCell cell = value.buildResultCell(display);
 
         assertEquals(text, cell.getRawValue(), "the capture must reuse the characters that were already read");
-        // The summary size is the size the driver reported, so the capture corrects it from the value it kept
         assertTrue(cell.getSizeChars() > 0L, "a summary still reports a size: " + cell.getSizeChars());
         assertEquals(1, streamOpens.get(), "the value must not be read a second time");
     }

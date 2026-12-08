@@ -10,6 +10,13 @@ package ai.chat2db.community.domain.api.model.result.snapshot;
  */
 public interface ResultCursorHold {
 
+    default void touch() {
+    }
+
+    default boolean isAlive() {
+        return true;
+    }
+
     /**
      * Releases the cursor. Implementations must tolerate being called more than once.
      */

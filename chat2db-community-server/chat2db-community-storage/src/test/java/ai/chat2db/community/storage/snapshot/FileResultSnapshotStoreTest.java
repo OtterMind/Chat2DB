@@ -78,7 +78,6 @@ class FileResultSnapshotStoreTest {
     void smallTextStaysInMemoryAndRoundTrips() {
         ResultSnapshot snapshot = store.register();
         store.capture(snapshot.getSnapshotId(), 3, 4, "hello 世界");
-        // Registering costs nothing, so the cell keeps the source value until it is read
         assertEquals(SnapshotCellStorage.LAZY,
                 snapshot.getCells().get(ResultSnapshot.cellKey(3, 4)).getStorage());
 
@@ -133,7 +132,6 @@ class FileResultSnapshotStoreTest {
             assertTrue(chunks < 500, "chunk loop did not terminate");
         }
 
-        // Callers concatenate the byte stream and decode it once, which is what the client copy flow does
         String assembledText = assembled.toString(StandardCharsets.UTF_8);
         assertEquals(text.length(), assembledText.length(), "assembled char count must match the source text");
         assertEquals(text, assembledText, "assembled content must match the source text");
@@ -186,7 +184,6 @@ class FileResultSnapshotStoreTest {
         assertArrayEquals(payload, Base64.getDecoder().decode(
                 localStore.read(snapshot.getSnapshotId(), 2, 2, 0, payload.length + 8).getValue()));
 
-        // A Clob that already exceeds the spill limit goes straight to a file
         byte[] largePayload = new byte[(int) FileResultSnapshotStore.CELL_SPILL_BYTES + 4096];
         for (int i = 0; i < largePayload.length; i++) {
             largePayload[i] = (byte) (i % 97);
@@ -286,7 +283,6 @@ class FileResultSnapshotStoreTest {
         ResultSnapshot expired = store.register();
         store.capture(expired.getSnapshotId(), 0, 0, "x");
         ResultSnapshot kept = store.register();
-        // Expire only one snapshot explicitly instead of relying on millisecond timing between registrations
         expired.setExpiresAt(Instant.now().minusSeconds(1));
 
         store.evictExpired(Instant.now());
@@ -374,7 +370,6 @@ class FileResultSnapshotStoreTest {
                             + " eof=" + chunk.isEof();
                     assertEquals(offset, chunk.getOffset(), "offset echo: " + detail);
                     assertEquals(offset + bytes.length, chunk.getNextOffset(), "nextOffset: " + detail);
-                    // A slice may carry up to three extra bytes of the character that crosses the limit
                     assertTrue(bytes.length <= limit + 3, "limit respected: " + detail);
                     assertTrue(bytes.length > 0, "progress: " + detail);
                     assembled.write(bytes, 0, bytes.length);
@@ -403,7 +398,6 @@ class FileResultSnapshotStoreTest {
         assertEquals(SnapshotCellStorage.LAZY, cell.getStorage(), "registering a value must not write it");
         assertNull(cell.getFilePath());
 
-        // The first read writes the cell through a staging file, so a reader never sees a partial cell
         store.read(snapshot.getSnapshotId(), 5, 2, 0, 16);
         assertEquals(SnapshotCellStorage.FILE, cell.getStorage());
         Path directory = Path.of(cell.getFilePath()).getParent();
@@ -411,8 +405,6 @@ class FileResultSnapshotStoreTest {
             List<String> names = files.map(path -> path.getFileName().toString()).sorted().toList();
             assertEquals(List.of("5-2.bin"), names, "no staging file may remain after a successful write");
         }
-        // sizeBytes is the logical UTF-8 size and the file holds the same bytes in records, so the two only differ by
-        // the record headers and the unused tail of the last record
         assertEquals((long) text.getBytes(StandardCharsets.UTF_8).length, cell.getSizeBytes());
         assertTrue(Files.size(Path.of(cell.getFilePath())) >= cell.getSizeBytes());
     }
@@ -455,7 +447,6 @@ class FileResultSnapshotStoreTest {
         String text = "leftover-".repeat(200_000);
         first.capture(dropped.getSnapshotId(), 0, 0, text);
         first.capture(kept.getSnapshotId(), 0, 0, text);
-        // Files only appear once a value is read, so the read is what makes the directory observable
         first.read(dropped.getSnapshotId(), 0, 0, 0, 16);
         first.read(kept.getSnapshotId(), 0, 0, 0, 16);
         Path droppedDirectory = root.resolve(dropped.getSnapshotId());
@@ -466,8 +457,6 @@ class FileResultSnapshotStoreTest {
         assertTrue(Files.readString(ownIndex).contains(dropped.getSnapshotId()),
                 "index must list the snapshots owned by this process");
 
-        // Simulate a crash followed by a restart in a NEW process: the index that survives belongs to a pid that is
-        // gone, which is exactly what the startup cleanup keys on
         long deadPid = 999_999L;
         Files.delete(ownIndex);
         Files.writeString(root.resolve("index-" + deadPid + ".json"),
@@ -490,7 +479,6 @@ class FileResultSnapshotStoreTest {
         Path foreignDirectory = root.resolve(foreignSnapshot);
         Files.createDirectories(foreignDirectory);
         Files.writeString(foreignDirectory.resolve("0-0.bin"), "another process is using this");
-        // The owner process is this very test JVM, so it counts as alive
         Files.writeString(root.resolve("index-" + ProcessHandle.current().pid() + ".json"),
                 "[\"" + foreignSnapshot + "\"]");
 
@@ -592,7 +580,6 @@ class FileResultSnapshotStoreTest {
     @Test
     void reassemblesBytesExactlyOnBothPathsForEveryChunkSize() {
         ResultSnapshot snapshot = store.register();
-        // Mix of ASCII, three byte and four byte characters, plus enough content to spill to a file
         String text = "跨块中文-abc-\uD83D\uDE00-".repeat(40_000);
         store.capture(snapshot.getSnapshotId(), 0, 0, text);
         store.capture(snapshot.getSnapshotId(), 1, 0, text);
@@ -649,7 +636,6 @@ class FileResultSnapshotStoreTest {
 
     @Test
     void contentWhoseCharacterStraddlesARecordBoundaryIsReadable() {
-        // 4 KiB records hold 4092 payload bytes; these lengths put a multi byte character on the seam
         for (int filler : new int[]{4091, 4089, 4092, 8183}) {
             ResultSnapshot snapshot = store.register();
             String text = "a".repeat(filler) + "\uD83D\uDE00" + "尾";
@@ -724,8 +710,6 @@ class FileResultSnapshotStoreTest {
                 100L * 1024 * 1024);
         limited.prepareRootDirectory();
         ResultSnapshot snapshot = limited.register();
-        // The first cell fits under the cap, the second one would push the snapshot past it. Both are registered
-        // first, so the cap is reached while reading, which is when the content is written.
         limited.capture(snapshot.getSnapshotId(), 0, 0, "上限校验-".repeat(90_000));
         limited.capture(snapshot.getSnapshotId(), 1, 0, "上限校验-".repeat(90_000));
         limited.read(snapshot.getSnapshotId(), 0, 0, 0, 16);
@@ -739,7 +723,6 @@ class FileResultSnapshotStoreTest {
 
     @Test
     void evictionSkipsSnapshotsThatAreStillInUse(@TempDir Path tempDirectory) {
-        // Both cells fit the per snapshot cap, while the shared total forces an eviction
         FileResultSnapshotStore limited = new FileResultSnapshotStore(tempDirectory.resolve("evict"),
                 16L * 1024 * 1024, 2L * 1024 * 1024);
         limited.prepareRootDirectory();
@@ -772,7 +755,6 @@ class FileResultSnapshotStoreTest {
         SnapshotReadChunk first = store.read(snapshot.getSnapshotId(), 0, 0, 0L, 4096);
         assertEquals(4096, Base64.getDecoder().decode(first.getValue()).length);
 
-        // A release arrives while the reader is still consuming the value
         store.release(snapshot.getSnapshotId());
         assertTrue(store.exists(snapshot.getSnapshotId()), "an open read must not lose its content");
 
@@ -798,7 +780,6 @@ class FileResultSnapshotStoreTest {
         assertTrue(leased.getExpiresAt().isAfter(Instant.now()), "and it gets a fresh window");
 
         store.unhold(leased.getSnapshotId());
-        // The sweep pushed the window forward, so the next one has to look past that new deadline
         store.evictExpired(leased.getExpiresAt().plusSeconds(1));
         assertFalse(store.exists(leased.getSnapshotId()), "without a lease the sweep removes it");
     }
@@ -883,8 +864,6 @@ class FileResultSnapshotStoreTest {
 
     @Test
     void aWideLeasedTextValueIsPagedWithoutHoldingAllOfIt() {
-        // Wide enough that the windows a reader keeps do not cover the whole value, and mixed content so a chunk
-        // boundary falls inside a multi byte character
         StringBuilder source = new StringBuilder();
         while (source.length() < 1024 * 1024) {
             source.append("abcdefgh\u4e2d\u6587\uD83D\uDE00");
@@ -900,7 +879,6 @@ class FileResultSnapshotStoreTest {
                 "a value has to reassemble across the windows a reader drops while it pages");
         assertEquals(1, clob.reads, "a sequential read walks the cursor once");
 
-        // The windows handed out so far are gone, so the same range is read from the start of the value again
         byte[] again = readWholeValue(snapshot.getSnapshotId(), 0, 0, 64 * 1024);
 
         assertEquals(2, clob.reads, "an offset that is no longer buffered restarts the read");
@@ -972,9 +950,75 @@ class FileResultSnapshotStoreTest {
         assertEquals("largeCellValue.snapshotWriteFailed", failure.getCode());
     }
 
-    /**
-     * Minimal {@link java.sql.Clob} so the driver type path is covered without a database.
-     */
+    @Test
+    void concurrentLeasedReadsKeepSliceAndSizeConsistent() throws Exception {
+        String text = "并发测试-".repeat(100_000);
+        ResultSnapshot snapshot = store.register(new TestCursorHold());
+        ResultSnapshotCell cell = store.lease(snapshot.getSnapshotId(), 0, 0, new StringClob(text));
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            for (int iteration = 0; iteration < 25; iteration++) {
+                CountDownLatch start = new CountDownLatch(1);
+                var f1 = pool.submit(() -> {
+                    start.await();
+                    return store.read(snapshot.getSnapshotId(), 0, 0, 65_536L, 65_536);
+                });
+                var f2 = pool.submit(() -> {
+                    start.await();
+                    return store.read(snapshot.getSnapshotId(), 0, 0, 0L, 65_536);
+                });
+                start.countDown();
+                SnapshotReadChunk c1 = f1.get(10, TimeUnit.SECONDS);
+                SnapshotReadChunk c2 = f2.get(10, TimeUnit.SECONDS);
+                if (!c1.isEof()) {
+                    assertTrue(c1.getSizeBytes() >= c1.getNextOffset(),
+                            "sizeBytes=" + c1.getSizeBytes() + " nextOffset=" + c1.getNextOffset());
+                }
+                if (!c2.isEof()) {
+                    assertTrue(c2.getSizeBytes() >= c2.getNextOffset(),
+                            "sizeBytes=" + c2.getSizeBytes() + " nextOffset=" + c2.getNextOffset());
+                }
+            }
+            assertEquals((long) text.length(), cell.getSizeBytes(),
+                    "cell.sizeBytes must not be overwritten before EOF");
+        } finally {
+            pool.shutdownNow();
+            store.release(snapshot.getSnapshotId());
+        }
+    }
+
+    @Test
+    void nonZeroSeekInCursorTextReaderDoesNotRetainPrefixBuffer() {
+        String text = "a".repeat(12_000_000);
+        CursorTextReader reader = new CursorTextReader(new StringClob(text));
+        CursorTextReader.SliceResult slice = reader.slice(10_000_000L, 4096);
+
+        assertEquals(4096, slice.bytes().length);
+        assertArrayEquals("a".repeat(4096).getBytes(StandardCharsets.UTF_8), slice.bytes());
+        assertTrue(reader.bufferCapacity() <= 256 * 1024,
+                "unexpectedly retained buffer capacity: " + reader.bufferCapacity());
+    }
+
+    @Test
+    void leasedReadsRefreshCursorHoldAndExpiredCursorHoldThrowsSnapshotExpired() {
+        TestCursorHold hold = new TestCursorHold();
+        ResultSnapshot snapshot = store.register(hold);
+        store.lease(snapshot.getSnapshotId(), 0, 0, new StringClob("x".repeat(4096)));
+
+        store.read(snapshot.getSnapshotId(), 0, 0, 0L, 64);
+        assertTrue(hold.touches >= 1);
+        assertTrue(store.isCellAvailable(snapshot.getSnapshotId(), 0, 0));
+
+        hold.alive = false;
+        assertFalse(store.isCellAvailable(snapshot.getSnapshotId(), 0, 0));
+        BusinessException failure = assertThrows(BusinessException.class,
+                () -> store.read(snapshot.getSnapshotId(), 0, 0, 64L, 64));
+        assertEquals("largeCellValue.snapshotExpired", failure.getCode());
+
+        store.evictExpired(Instant.now());
+        assertFalse(store.exists(snapshot.getSnapshotId()));
+    }
+
     private static class StringClob implements Clob {
 
         private final String value;
@@ -1048,23 +1092,29 @@ class FileResultSnapshotStoreTest {
         }
     }
 
-    /**
-     * Records whether the store gave the cursor back.
-     */
     private static final class TestCursorHold implements ResultCursorHold {
 
         private boolean closed;
+        private boolean alive = true;
+        private int touches;
+
+        @Override
+        public void touch() {
+            touches++;
+        }
+
+        @Override
+        public boolean isAlive() {
+            return alive && !closed;
+        }
 
         @Override
         public void close() {
             closed = true;
+            alive = false;
         }
     }
 
-    /**
-     * Counts how often the character stream was opened, so a test can prove a leased value is not read before it is
-     * asked for.
-     */
     private static final class CountingClob extends StringClob {
 
         private int reads;
@@ -1080,9 +1130,6 @@ class FileResultSnapshotStoreTest {
         }
     }
 
-    /**
-     * Minimal {@link java.sql.Blob} with random access reads.
-     */
     private static final class ByteArrayBlob implements Blob {
 
         private final byte[] content;

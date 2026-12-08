@@ -42,12 +42,6 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/**
- * Covers the cursor a query leaves for a caller that attaches the large values itself, which is the path every REST
- * query takes: a value the driver handed over as a handle is only read after the query, so the cursor of that query
- * stays open until the connection context it ran in goes away, and a reader that leases the value keeps it alive
- * beyond that.
- */
 class DefaultSQLExecutorCursorLeaseTest {
 
     private static final String TEST_DB_TYPE = "H2";
@@ -113,12 +107,10 @@ class DefaultSQLExecutorCursorLeaseTest {
             assertTrue(cell.isLargeValue(), "a 2MiB text value is reported as a large value");
             assertTrue(cell.carriesHandle(), "the driver hands the value over instead of transferring it");
 
-            // The reader leases the value while the response is still handled, like the large value layer does
             ResultCursorHold hold = ResultCursorLeaseRegistry.holdForCurrentExecution();
             assertNotNull(hold, "the query leaves a cursor behind for the reader to lease");
 
             Statement statement = recording.lastStatement();
-            // The connection context of the query goes away, like at the end of the request that ran it
             Chat2DBContext.removeContext();
             assertFalse(statement.isClosed(), "a leased cursor is not closed with its connection context");
 
@@ -198,9 +190,6 @@ class DefaultSQLExecutorCursorLeaseTest {
         Chat2DBContext.putContext(connectInfo);
     }
 
-    /**
-     * A connection that hands out the statements it creates, so a test can see when the cursor of a query is closed.
-     */
     private static final class RecordingConnection implements InvocationHandler {
 
         private final Connection delegate;

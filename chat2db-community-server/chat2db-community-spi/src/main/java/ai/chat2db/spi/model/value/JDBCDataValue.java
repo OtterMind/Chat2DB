@@ -35,10 +35,6 @@ import java.util.regex.Pattern;
 public class JDBCDataValue {
     private static final Logger log = LoggerFactory.getLogger(JDBCDataValue.class);
     private static final int LARGE_VALUE_THRESHOLD_BYTES = 10 * 1024;
-    /**
-     * Upper bound for the text a summary keeps in memory for the capture. A larger value is left to the driver handle,
-     * so one huge column can never pin the whole heap.
-     */
     private static final int MAX_RETAINED_TEXT_CHARS = 16 * 1024 * 1024;
     private static final int LARGE_VALUE_PREVIEW_CHARS = 200;
     private static final Pattern SUMMARY_SIZE_PATTERN = Pattern.compile("(\\d+(?:\\.\\d+)?)\\s*(B|KB|MB|GB)\\s*$",
@@ -49,9 +45,6 @@ public class JDBCDataValue {
     private boolean limitSize;
     private String timezone;
 
-    /**
-     * Complete text a summary was produced from, so the capture does not have to read the same value again.
-     */
     private String fullTextContent;
 
     public JDBCDataValue(ResultSet resultSet, ResultSetMetaData metaData, int columnIndex, boolean limitSize) {
@@ -214,16 +207,12 @@ public class JDBCDataValue {
                     if (sb.length() + charsRead <= MAX_RETAINED_TEXT_CHARS) {
                         sb.append(buffer, 0, charsRead);
                     } else {
-                        // A value past the retention limit is only counted, never held: the buffer is released so the
-                        // size of an arbitrarily large value still fits in the heap.
                         sb = null;
                     }
                 }
             }
             if (totalSize > LobUnitEnum.M.getSize()) {
                 if (sb != null) {
-                    // The capture reads this value a second time otherwise, so what has already been read is kept for
-                    // it. The caller still shows a summary, so the complete text never travels in the response.
                     fullTextContent = sb.toString();
                 }
                 return String.format("[%s] %s", getType(), getLobInfo(totalSize));
@@ -392,11 +381,8 @@ public class JDBCDataValue {
             }
             if (largeValueInfo.valueType.isTextLike()) {
                 if (!largeValueInfo.summary) {
-                    // The complete text is already in hand, so keep it instead of reading it again through a LOB handle
                     return value;
                 }
-                // A summary means the driver's stream has already been consumed: reuse it when it was kept, otherwise
-                // fall back to the handle the driver produced for this value.
                 return fullTextContent != null ? fullTextContent : getClob();
             }
             if (largeValueInfo.valueType.isBinaryLike()) {
@@ -507,10 +493,6 @@ public class JDBCDataValue {
         return ResultSetUtils.getDouble(resultSet,columnIndex);
     }
 
-    /**
-     * Counts the UTF-8 bytes of a string without materializing them, so sizing a large value costs a scan instead of a
-     * second copy of its content.
-     */
     private static int utf8Length(String text) {
         int bytes = 0;
         for (int index = 0; index < text.length(); index++) {

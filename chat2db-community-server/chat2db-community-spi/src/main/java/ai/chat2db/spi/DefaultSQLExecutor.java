@@ -203,7 +203,6 @@ public class DefaultSQLExecutor implements ICommandExecutor {
             notifyStatementCreated(statementListener, preparedStatement);
             try (preparedStatement) {
                 checkTaskCancellation(cancellationChecker);
-                // Stream the export instead of letting the driver buffer the whole result set.
                 preparedStatement.setFetchSize(streamingFetchSize());
                 if (maxRows != null && maxRows > 0) {
                     preparedStatement.setMaxRows(maxRows);
@@ -407,13 +406,6 @@ public class DefaultSQLExecutor implements ICommandExecutor {
         return executeResult;
     }
 
-    /**
-     * Announces the cursor of this execution when the response carries a value the driver handed over as a handle
-     * instead of transferring its content. Such a value is read from that cursor after the query, so the cursor stays
-     * open until the connection context of this execution closes it or a lease takes it over.
-     *
-     * @return {@code true} when this execution must leave its cursor open
-     */
     private boolean announceCursor(Statement stmt, List<List<ResultCell>> dataList) {
         if (!carriesHandedOverHandle(dataList)) {
             return false;
@@ -436,10 +428,6 @@ public class DefaultSQLExecutor implements ICommandExecutor {
         return false;
     }
 
-    /**
-     * Closes the statement of a finished execution unless it announced its cursor, which a reader may still lease a
-     * large value from: that cursor is closed with the connection context of this execution instead.
-     */
     protected void closeStatementUnlessCursorAnnounced(Statement stmt) throws SQLException {
         if (stmt != null && !ResultCursorLeaseRegistry.isCursorAnnounced(stmt)) {
             stmt.close();
@@ -802,59 +790,64 @@ public class DefaultSQLExecutor implements ICommandExecutor {
         }
         AtomicInteger streamResultSequence = new AtomicInteger();
         int statementSequence = 0;
-        for (SimpleSqlStatement simpleSqlStatement : simpleSqlStatements) {
-            statementSequence++;
-            checkCanceled(cancellation);
-            String sqlType = simpleSqlStatement.getSqlType();
-            List<ExecuteResponse> executeResults = executeSQLStreaming(simpleSqlStatement, dbType, command, connection,
-                    consumer,
-                    statementListener, cancellation, streamResultSequence, statementSequence,
-                    executionContextCursor.current());
-            advanceExecutionContext(executionContextCursor, connection, simpleSqlStatement, executeResults);
-            boolean errorOccurred = false;
-            for (ExecuteResponse executeResult : executeResults) {
-                executeResult.setStatementSequence(statementSequence);
-                executeResult.setSqlType(simpleSqlStatement.getSqlType());
-                if (executeResult.getSuccess()) {
-                    List<RefreshTarget> refreshTargets = simpleSqlStatement.getRefreshTargets();
-                    if (CollectionUtils.isNotEmpty(refreshTargets) && StringUtils.isNotBlank(sqlType)) {
-                        for (RefreshTarget refreshTarget : refreshTargets) {
-                            if (Objects.isNull(refreshTarget)) {
-                                refreshTarget = new RefreshTarget();
+        ResultCursorLeaseRegistry.enterExecution();
+        try {
+            for (SimpleSqlStatement simpleSqlStatement : simpleSqlStatements) {
+                statementSequence++;
+                checkCanceled(cancellation);
+                String sqlType = simpleSqlStatement.getSqlType();
+                List<ExecuteResponse> executeResults = executeSQLStreaming(simpleSqlStatement, dbType, command, connection,
+                        consumer,
+                        statementListener, cancellation, streamResultSequence, statementSequence,
+                        executionContextCursor.current());
+                advanceExecutionContext(executionContextCursor, connection, simpleSqlStatement, executeResults);
+                boolean errorOccurred = false;
+                for (ExecuteResponse executeResult : executeResults) {
+                    executeResult.setStatementSequence(statementSequence);
+                    executeResult.setSqlType(simpleSqlStatement.getSqlType());
+                    if (executeResult.getSuccess()) {
+                        List<RefreshTarget> refreshTargets = simpleSqlStatement.getRefreshTargets();
+                        if (CollectionUtils.isNotEmpty(refreshTargets) && StringUtils.isNotBlank(sqlType)) {
+                            for (RefreshTarget refreshTarget : refreshTargets) {
+                                if (Objects.isNull(refreshTarget)) {
+                                    refreshTarget = new RefreshTarget();
+                                }
+                                String databaseName = refreshTarget.getDatabaseName();
+                                if (StringUtils.isBlank(databaseName)) {
+                                    databaseName = defaultDatabaseName;
+                                }
+                                String schemaName = refreshTarget.getSchemaName();
+                                if (StringUtils.isBlank(schemaName)) {
+                                    schemaName = defaultSchemaName;
+                                }
+                                refreshTarget.setDataSourceId(command.getDataSourceId());
+                                refreshTarget.setDatabaseName(databaseName);
+                                refreshTarget.setSchemaName(schemaName);
                             }
-                            String databaseName = refreshTarget.getDatabaseName();
-                            if (StringUtils.isBlank(databaseName)) {
-                                databaseName = defaultDatabaseName;
-                            }
-                            String schemaName = refreshTarget.getSchemaName();
-                            if (StringUtils.isBlank(schemaName)) {
-                                schemaName = defaultSchemaName;
-                            }
+                            executeResult.setRefreshTargets(refreshTargets);
+                        } else if (CollectionUtils.isEmpty(refreshTargets) && StringUtils.isNotBlank(sqlType)) {
+                            RefreshTarget refreshTarget = new RefreshTarget();
                             refreshTarget.setDataSourceId(command.getDataSourceId());
-                            refreshTarget.setDatabaseName(databaseName);
-                            refreshTarget.setSchemaName(schemaName);
+                            refreshTarget.setDatabaseName(command.getDatabaseName());
+                            refreshTarget.setSchemaName(command.getSchemaName());
+                            refreshTargets = new ArrayList<>(1);
+                            refreshTargets.add(refreshTarget);
+                            executeResult.setRefreshTargets(refreshTargets);
+                        } else {
+                            executeResult.setRefreshTargets(Collections.emptyList());
                         }
-                        executeResult.setRefreshTargets(refreshTargets);
-                    } else if (CollectionUtils.isEmpty(refreshTargets) && StringUtils.isNotBlank(sqlType)) {
-                        RefreshTarget refreshTarget = new RefreshTarget();
-                        refreshTarget.setDataSourceId(command.getDataSourceId());
-                        refreshTarget.setDatabaseName(command.getDatabaseName());
-                        refreshTarget.setSchemaName(command.getSchemaName());
-                        refreshTargets = new ArrayList<>(1);
-                        refreshTargets.add(refreshTarget);
-                        executeResult.setRefreshTargets(refreshTargets);
                     } else {
-                        executeResult.setRefreshTargets(Collections.emptyList());
+                        errorOccurred = true;
                     }
-                } else {
-                    errorOccurred = true;
-                }
-                executeResult.setComment(simpleSqlStatement.getComment());
-                consumer.resultFinished(executeResult);
-                if (Objects.nonNull(errorContinue) && !errorContinue && errorOccurred) {
-                    return;
+                    executeResult.setComment(simpleSqlStatement.getComment());
+                    consumer.resultFinished(executeResult);
+                    if (Objects.nonNull(errorContinue) && !errorContinue && errorOccurred) {
+                        return;
+                    }
                 }
             }
+        } finally {
+            ResultCursorLeaseRegistry.exitExecution();
         }
     }
 
@@ -1249,8 +1242,6 @@ public class DefaultSQLExecutor implements ICommandExecutor {
         ArrayList<ExecuteResponse> executeResults = new ArrayList<>();
         PreparedStatement stmt = connection.prepareStatement(sql);
         statementListener.onStatementCreated(stmt);
-        // A leased large value keeps reading from this cursor after the query is done, so the cursor is announced here
-        // and closed by the lease instead of the try-with-resources block below
         ResultCursorLeaseRegistry.begin(Chat2DBContext.getConnectInfo(), stmt);
         try {
             clearWarnings(stmt, connection);
@@ -1323,7 +1314,9 @@ public class DefaultSQLExecutor implements ICommandExecutor {
             clearWarnings(stmt, connection);
         } finally {
             boolean cursorLeased = ResultCursorLeaseRegistry.isPinned();
-            ResultCursorLeaseRegistry.end();
+            if (!ResultCursorLeaseRegistry.isInExecution()) {
+                ResultCursorLeaseRegistry.end();
+            }
             try {
                 if (!cursorLeased) {
                     stmt.close();
@@ -1826,10 +1819,6 @@ public class DefaultSQLExecutor implements ICommandExecutor {
         }
     }
 
-    /**
-     * Resolves the dialect streaming fetch size for the export read path. A missing or unknown
-     * plugin context keeps the dialect neutral default instead of failing the export.
-     */
     private static int streamingFetchSize() {
         ConnectInfo connectInfo = Chat2DBContext.getConnectInfo();
         if (connectInfo == null || StringUtils.isBlank(connectInfo.getDbType())) {
@@ -2096,13 +2085,13 @@ public class DefaultSQLExecutor implements ICommandExecutor {
         if (!unknownCountPresent) {
             return stored;
         }
-        if (rowCountAvailable) {
+        if (rowCountAvailable && updateCounts.length > 0
+                && updateCounts[updateCounts.length - 1] == Statement.SUCCESS_NO_INFO) {
             long reported = readRowCount(connection);
             if (reported >= 0L) {
-                return reported;
+                return stored + reported;
             }
         }
-        // Best effort for drivers that neither report counts nor expose ROW_COUNT().
         for (int updateCount : updateCounts) {
             if (updateCount == Statement.SUCCESS_NO_INFO) {
                 stored += 1L;
@@ -2114,7 +2103,7 @@ public class DefaultSQLExecutor implements ICommandExecutor {
     private static long readRowCount(Connection connection) {
         try (Statement statement = connection.createStatement();
              ResultSet resultSet = statement.executeQuery("SELECT ROW_COUNT()")) {
-            return resultSet.next() ? Math.max(0L, resultSet.getLong(1)) : -1L;
+            return resultSet.next() ? resultSet.getLong(1) : -1L;
         } catch (SQLException e) {
             return -1L;
         }

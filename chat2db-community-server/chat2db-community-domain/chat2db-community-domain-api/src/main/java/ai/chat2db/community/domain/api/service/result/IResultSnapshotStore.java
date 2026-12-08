@@ -71,6 +71,10 @@ public interface IResultSnapshotStore {
 
     boolean exists(String snapshotId);
 
+    default boolean isCellAvailable(String snapshotId, int rowIndex, int columnIndex) {
+        return exists(snapshotId);
+    }
+
     /**
      * Moves every in-memory cell of the snapshot to disk and releases the heap it held.
      * <p>

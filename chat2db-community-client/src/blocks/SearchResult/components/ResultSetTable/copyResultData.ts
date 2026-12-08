@@ -54,7 +54,6 @@ export async function copyResultData(
     const visibleFields = visibleColumns.map((column) => String(column.field));
     const headers = options?.headers || [];
     if (!selection.flat().length) return false;
-    // Validate the IN selection before requesting any large values.
     if (format === 'IN_VALUES') buildResultCopyOperations(selection, format);
     const fields = selection.map((row) => getResultCopyFields(row, format, visibleFields, headers));
     await completeResultCopyValues(

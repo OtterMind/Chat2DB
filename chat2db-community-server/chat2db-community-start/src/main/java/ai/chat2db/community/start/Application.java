@@ -21,7 +21,8 @@ import ai.chat2db.community.tools.util.ConfigUtils;
 import ai.chat2db.community.tools.util.McpRuntimeStatus;
 import ai.chat2db.community.web.api.config.console.WebJcefServerBridge;
 import io.micrometer.context.ContextRegistry;
-import lombok.extern.slf4j.Slf4j;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.SpringApplication;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.boot.WebApplicationType;
@@ -45,20 +46,25 @@ import java.util.Arrays;
 @EnableCaching
 @EnableScheduling
 @EnableAsync
-@Slf4j
 public class Application {
 
+    private static volatile Logger log;
+
+    private static Logger logger() {
+        if (log == null) {
+            log = LoggerFactory.getLogger(Application.class);
+        }
+        return log;
+    }
+
     public static void main(String[] args) {
-        initializeCommunityRuntimeMode();
-        // Select the log configuration, and with it the log directory, before anything logs: the property has to be in
-        // place when the logging system initialises, otherwise the first lines land in the wrong directory.
-        filterPrintln();
+        bootstrapLogging();
         if (!SingleInstanceUtil.registerDesktopInstance(args)) {
             return;
         }
         validateCommunityEncryptionKey();
-        log.info("Starting Application, args: {}", Arrays.toString(args));
-        log.info("Chat2DB runtime mode: {}, networkStatus: {}, basePath: {}",
+        logger().info("Starting Application, args: {}", Arrays.toString(args));
+        logger().info("Chat2DB runtime mode: {}, networkStatus: {}, basePath: {}",
                 ConfigUtils.getRuntimeMode(), ConfigUtils.getNetworkStatus(), ConfigUtils.getBasePath());
         initializeContextPropagation();
         initializeDesktopBridge();
@@ -93,6 +99,11 @@ public class Application {
         }
     }
 
+    static void bootstrapLogging() {
+        initializeCommunityRuntimeMode();
+        filterPrintln();
+    }
+
     private static void initializeCommunityRuntimeMode() {
         if (System.getProperty("chat2db.runtime.mode") == null) {
             System.setProperty("chat2db.runtime.mode", "community");
@@ -120,7 +131,7 @@ public class Application {
 
     /** The settings page installs and runs the SQLX command line, which only exists on the desktop. */
     private static void initializeSqlxBridge() {
-        log.info("SQLX bridge registration: chat2db.mode={}, desktop={}", System.getProperty("chat2db.mode"),
+        logger().info("SQLX bridge registration: chat2db.mode={}, desktop={}", System.getProperty("chat2db.mode"),
                 ConfigUtils.isDesktop());
         if (!ConfigUtils.isDesktop()) {
             return;
@@ -142,7 +153,7 @@ public class Application {
         SqlxBridge bridge = SqlxBridgeRegistry.getBridge();
         if (bridge instanceof SqlxStatusService service) {
             service.attach(new SqlxDataSourceReader(dataSourceService));
-            log.info("SQLX bridge datasource reader attached by the startup module");
+            logger().info("SQLX bridge datasource reader attached by the startup module");
         }
     }
 
@@ -160,7 +171,6 @@ public class Application {
     }
 
     private static void filterPrintln() {
-        // Logs belong next to the rest of this product's state, not in a directory named after another edition
         System.setProperty("chat2db.log.path", ConfigUtils.getEnvBasePath() + File.separator + "logs");
         if (ConfigUtils.isDesktop()) {
             if (ConfigUtils.isLocalPersistence()) {

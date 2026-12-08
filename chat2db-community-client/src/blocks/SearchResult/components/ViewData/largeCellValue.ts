@@ -22,8 +22,6 @@ export const LARGE_VALUE_TYPE = {
   UNKNOWN: 'UNKNOWN',
 } as const satisfies Record<LargeValueType, LargeValueType>;
 
-// The cell value endpoint also accepts "text" and "hex"; the client always transfers base64 bytes and decodes them
-// once, which is what keeps a value spanning many chunks byte exact.
 export const LARGE_CELL_REQUEST_FORMAT = {
   BASE64: 'base64',
 } as const;
@@ -198,9 +196,8 @@ export function getLargeCellViewerValue(params: {
 }
 
 export function isLargeCellTokenExpiredError(error: any) {
-  const errorCode = error?.errorCode;
-  // The handle can be gone in three ways: the handle itself expired, the snapshot behind it expired, or the cell is no
-  // longer part of it. All three mean "load again from the database".
+  const rawCode = error?.errorCode || error?.errorMessage || error?.message;
+  const errorCode = rawCode ? String(rawCode).split(':')[0].trim() : '';
   return (
     errorCode === LARGE_CELL_ERROR_CODE.TOKEN_EXPIRED ||
     errorCode === LARGE_CELL_ERROR_CODE.SNAPSHOT_EXPIRED ||

@@ -139,10 +139,6 @@ public class DbDmlExecutionServiceImpl implements IDbDmlExecutionService {
         for (ExecuteResponse executeResult : results) {
             DbLargeValueTokensAttachRequest attachRequest = largeValueTokensAttachRequest(executeRequest,
                     executeResult);
-            // Register the complete values so later reads never touch the database again. Registering only takes a
-            // reference to the value the driver already produced: nothing is encoded or written here, so the response
-            // is not held up by the size of the result. A snapshot is only created when the result really carries a
-            // large value, so a plain page costs nothing.
             if (containsLargeValue(executeResult.getDataList())) {
                 String snapshotId = null;
                 try {
@@ -152,9 +148,6 @@ public class DbDmlExecutionServiceImpl implements IDbDmlExecutionService {
                     largeValueTokenService.attachTokens(attachRequest);
                     continue;
                 } catch (RuntimeException e) {
-                    // A snapshot that cannot be registered must not fail the statement: the large values stay
-                    // unreadable instead. attachTokens below then marks every one of them as unsupported, so one line
-                    // with the cause is enough here.
                     log.error("Failed to register a result snapshot, every large value of this result set stays "
                             + "unreadable: reason=largeCellValue.unsupportedNoSnapshot", e);
                     attachRequest.setSnapshotId(null);

@@ -8,7 +8,6 @@ import java.util.Locale;
  */
 public final class JdbcUrlRewriter {
 
-    /** MySQL-family driver entry point; MariaDB uses a different prefix and is left untouched. */
     private static final String MYSQL_URL_PREFIX = "jdbc:mysql:";
 
     private static final String BATCH_REWRITE_PARAM = "rewriteBatchedStatements";

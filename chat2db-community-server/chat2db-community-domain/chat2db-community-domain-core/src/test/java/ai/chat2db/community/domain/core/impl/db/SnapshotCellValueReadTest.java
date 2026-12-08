@@ -28,10 +28,6 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/**
- * Covers the snapshot backed read path: a large value captured during execution is served without touching the
- * database, including values that have no primary key to re-query.
- */
 class SnapshotCellValueReadTest {
 
     private Path root;

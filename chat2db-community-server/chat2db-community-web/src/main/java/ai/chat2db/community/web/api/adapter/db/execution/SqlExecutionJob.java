@@ -123,12 +123,9 @@ public class SqlExecutionJob implements Runnable, ISqlExecutionStatementListener
                 try {
                     resultConsumer.close();
                 } catch (Throwable e) {
-                    // Even an Error (an OOM while flushing, for example) must not skip the teardown below
                     log.warn("Failed to close the result consumer: {}", e.getMessage());
                 }
             }
-            // Every teardown step must run even if an earlier one fails, otherwise the job would stay registered and
-            // the pooled thread would keep serving with the previous context.
             try {
                 ContextUtils.removeContext();
             } finally {

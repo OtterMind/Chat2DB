@@ -34,7 +34,7 @@ public class ResultSnapshotCell {
     /**
      * Size of the content in bytes (UTF-8 for text).
      */
-    private long sizeBytes;
+    private volatile long sizeBytes;
 
     /**
      * Size of the content in characters for text content, {@code null} for binary content.

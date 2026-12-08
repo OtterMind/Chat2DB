@@ -27,14 +27,8 @@ public class SqlExecutionConsumer implements ISqlExecutionResultConsumer {
     private final SqlExecutionEventContext eventContext;
     private final IResultSnapshotStore resultSnapshotStore;
 
-    /**
-     * One snapshot per result of this execution, keyed so a re-sent result replaces its snapshot instead of piling up.
-     */
     private final Map<String, ResultSnapshot> snapshotsByResult = new ConcurrentHashMap<>();
 
-    /**
-     * Number of rows already captured per result, used to keep cell positions absolute across row batches.
-     */
     private final Map<String, Integer> capturedRowCounts = new ConcurrentHashMap<>();
 
     public SqlExecutionConsumer(SqlExecutionRequest request, ISqlExecutionSink sink,
@@ -52,17 +46,9 @@ public class SqlExecutionConsumer implements ISqlExecutionResultConsumer {
         this.resultSnapshotStore = resultSnapshotStore;
     }
 
-    /**
-     * Called once the execution is done. The registered content stays where it is, so a value that is never opened is
-     * never encoded and never written to disk; it is only held by the budget of its snapshot. The snapshot itself stays
-     * readable while the large-value read tokens are valid, so a copy that starts right after the query still gets the
-     * complete value. Expired snapshots are removed by the periodic store sweep.
-     */
     public void close() {
         for (ResultSnapshot snapshot : new ArrayList<>(snapshotsByResult.values())) {
             String snapshotId = snapshot.getSnapshotId();
-            // Dropping the lease makes the snapshot releasable, so an unused capture goes away immediately instead of
-            // waiting for the snapshot TTL.
             resultSnapshotStore.unhold(snapshotId);
             largeValueTokenService.releaseUnusedFor(snapshotId);
         }
@@ -103,6 +89,7 @@ public class SqlExecutionConsumer implements ISqlExecutionResultConsumer {
                 .dataList(rows)
                 .sqlType(result.getSqlType())
                 .resultSetId(result.getResultSetId())
+                .statementSequence(result.getStatementSequence())
                 .extra(result.getExtra())
                 .canEdit(result.isCanEdit())
                 .tableName(result.getTableName())
@@ -164,8 +151,6 @@ public class SqlExecutionConsumer implements ISqlExecutionResultConsumer {
         String key = resultKey(result);
         boolean captures = containsLargeValue(result.getDataList());
         if (!captures && !snapshotsByResult.containsKey(key)) {
-            // A result without a large value costs nothing: only the absolute row offset has to stay in sync so a later
-            // batch with a large value still reports the right positions.
             advanceCapturedRows(result);
             return;
         }
@@ -202,17 +187,11 @@ public class SqlExecutionConsumer implements ISqlExecutionResultConsumer {
         capturedRowCounts.put(key, rowOffset + (result.getDataList() == null ? 0 : result.getDataList().size()));
     }
 
-    /**
-     * Returns the snapshot of this result, creating it on first use. Row batches of the same result share one snapshot
-     * so cell positions stay absolute; a re-run of the same result set starts a fresh snapshot and releases the old one.
-     */
     private SnapshotAssignment snapshotFor(ExecuteResponse result) {
         String key = resultKey(result);
         ResultSnapshot snapshot = snapshotsByResult.get(key);
         if (snapshot == null) {
             snapshot = resultSnapshotStore.register();
-            // The execution keeps a lease while it is still capturing, so a client release can not free the snapshot
-            // in the middle of a streamed result.
             resultSnapshotStore.hold(snapshot.getSnapshotId());
             ResultSnapshot previous = snapshotsByResult.put(key, snapshot);
             if (previous != null) {
@@ -231,6 +210,13 @@ public class SqlExecutionConsumer implements ISqlExecutionResultConsumer {
     }
 
     private String resultKey(ExecuteResponse result) {
+        Object streamResultId = result.getExtra() == null ? null : result.getExtra().get("streamResultId");
+        if (streamResultId != null) {
+            return "stream-" + streamResultId;
+        }
+        if (result.getStatementSequence() != null && result.getResultSetId() != null) {
+            return "statement-" + result.getStatementSequence() + "-result-set-" + result.getResultSetId();
+        }
         if (result.getResultSetId() != null) {
             return "result-set-" + result.getResultSetId();
         }

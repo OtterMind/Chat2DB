@@ -33,22 +33,10 @@ import java.util.concurrent.ConcurrentHashMap;
 public class DbLargeValueTokenServiceImpl implements IDbLargeValueTokenService {
 
     private static final Duration DEFAULT_TTL = Duration.ofMinutes(10);
-    /**
-     * Upper bound for a single captured value. The snapshot itself is capped on disk as well, but a value has to be
-     * materialized and encoded before that check can run, so an absurdly large single cell is not captured at all.
-     */
     private static final long MAX_CAPTURED_CELL_BYTES = 256L * 1024 * 1024;
 
-    /**
-     * From this size on, a value the driver only handed over as a {@code Clob}/{@code Blob} is kept on its live cursor
-     * instead of being copied, so a page of multi megabyte values costs nothing while the query runs.
-     */
     private static final long LEASE_MIN_BYTES = 1024 * 1024L;
 
-    /**
-     * Reasons a large value stays unreadable, as the key the client turns into the message the user sees. Every log
-     * line about such a value carries its key, so a reported message can be matched to its cause in the log.
-     */
     private static final String TOO_LARGE_REASON_KEY = "largeCellValue.unsupportedTooLarge";
 
     private static final String UNSTORED_REASON_KEY = "largeCellValue.unsupportedUnstored";
@@ -87,7 +75,6 @@ public class DbLargeValueTokenServiceImpl implements IDbLargeValueTokenService {
             attachSnapshotTokens(snapshotStore, attachLargeValueTokensRequest, snapshotId, headers, dataList);
             return;
         }
-        // Without a snapshot there is no content to serve, so every large value stays unresolved.
         int unresolved = 0;
         for (List<ResultCell> row : dataList) {
             if (row == null) {
@@ -101,16 +88,11 @@ public class DbLargeValueTokenServiceImpl implements IDbLargeValueTokenService {
             }
         }
         if (unresolved > 0) {
-            // One line per result set: the failure that left the snapshot unavailable is recorded where it happened
             log.error("Result snapshot is unavailable, {} large value(s) cannot be read: reason={} table={}",
                     unresolved, NO_SNAPSHOT_REASON_KEY, tableName);
         }
     }
 
-    /**
-     * Marks a large value as unreadable and records why. The reason key is the one the client shows to the user, so a
-     * report of that message can be found in the log; the value's content is never logged.
-     */
     private void markUnsupported(ResultCell cell, String reasonKey, DbLargeValueTokensAttachRequest attachRequest,
                                  List<Header> headers, int row, int colIndex, String detail, RuntimeException cause) {
         cell.setUnsupportedReason(reasonKey);
@@ -126,10 +108,6 @@ public class DbLargeValueTokenServiceImpl implements IDbLargeValueTokenService {
         }
     }
 
-    /**
-     * Captures the complete content of every large value into the result snapshot while the result set is still open,
-     * so the read path never has to re-query the row.
-     */
     private void attachSnapshotTokens(IResultSnapshotStore snapshotStore, DbLargeValueTokensAttachRequest attachRequest,
                                       String snapshotId, List<Header> headers, List<List<ResultCell>> dataList) {
         int rowOffset = attachRequest.getRowOffset();
@@ -145,15 +123,11 @@ public class DbLargeValueTokenServiceImpl implements IDbLargeValueTokenService {
                     continue;
                 }
                 if (cell.getRawValue() == null) {
-                    // The value was never materialized, so there is nothing to capture. Keeping the cell unresolved is
-                    // safer than capturing the truncated preview as if it were the complete value.
                     markUnsupported(cell, UNSTORED_REASON_KEY, attachRequest, headers, absoluteRow, colIndex,
                             "the driver returned neither a value nor a handle", null);
                     continue;
                 }
                 if (cell.getSizeBytes() != null && cell.getSizeBytes() > MAX_CAPTURED_CELL_BYTES) {
-                    // Copying a value this large into the snapshot would need several times its size on the heap before
-                    // any limit applies, so the cell is reported as not captured instead of risking the process.
                     markUnsupported(cell, TOO_LARGE_REASON_KEY, attachRequest, headers, absoluteRow, colIndex,
                             "above the per cell limit of " + MAX_CAPTURED_CELL_BYTES + " bytes", null);
                     continue;
@@ -163,29 +137,21 @@ public class DbLargeValueTokenServiceImpl implements IDbLargeValueTokenService {
                 try {
                     captured = captureOrLease(snapshotStore, snapshotId, absoluteRow, absoluteColumn, cell);
                 } catch (RuntimeException e) {
-                    // One uncapturable value must not fail the whole statement: mark that cell and keep going.
                     markUnsupported(cell, UNSTORED_REASON_KEY, attachRequest, headers, absoluteRow, absoluteColumn,
                             "storing the value failed", e);
                     continue;
                 }
-                // The snapshot reports the real byte and character counts, which the driver metadata may not match
                 cell.setSizeBytes(captured.getSizeBytes());
                 cell.setSizeChars(captured.getSizeChars());
                 LargeValueToken token = createToken(attachRequest.getTableName(), columnName(headers, colIndex), cell,
                         snapshotId, absoluteRow, absoluteColumn);
                 tokenCache.put(token.getId(), token);
                 cell.setLargeValueId(token.getId());
-                // The snapshot owns the full content now, so the response no longer has to keep a second copy.
                 cell.setRawValue(null);
             }
         }
     }
 
-    /**
-     * Captures one value, or keeps it on the cursor that handed it over when it is big enough to be worth it. A lease
-     * only exists while the cursor of the execution that produced the value is still announced, so a driver that
-     * transfers the content instead of handing over a handle captures as before.
-     */
     private ResultSnapshotCell captureOrLease(IResultSnapshotStore snapshotStore, String snapshotId, int rowIndex,
                                               int columnIndex, ResultCell cell) {
         Object rawValue = cell.getRawValue();
@@ -211,20 +177,22 @@ public class DbLargeValueTokenServiceImpl implements IDbLargeValueTokenService {
         }
         if (Instant.now().isAfter(token.getExpiresAt())) {
             tokenCache.remove(id);
-            // The lookup is often the only signal that a handle is gone, so free its content right here instead of
-            // waiting for the next attach or the snapshot TTL.
             if (token.getSnapshotId() != null) {
                 releaseUnreferenced(Set.of(token.getSnapshotId()));
             }
             throw new BusinessException("largeCellValue.tokenExpired");
         }
+        IResultSnapshotStore store = snapshotStore();
+        if (store != null && token.getSnapshotId() != null && token.getRowIndex() != null
+                && token.getColumnIndex() != null
+                && !store.isCellAvailable(token.getSnapshotId(), token.getRowIndex(), token.getColumnIndex())) {
+            tokenCache.remove(id);
+            releaseUnreferenced(Set.of(token.getSnapshotId()));
+            throw new BusinessException("largeCellValue.tokenExpired");
+        }
         return token;
     }
 
-    /**
-     * Releases the content of handles that ran out of time even when no further query is executed, so an idle
-     * application does not hold captured values until the snapshot TTL.
-     */
     @Scheduled(fixedDelay = 60_000L)
     public void evictExpiredTokens() {
         cleanupExpired();
@@ -279,15 +247,10 @@ public class DbLargeValueTokenServiceImpl implements IDbLargeValueTokenService {
         releaseUnreferenced(candidates);
     }
 
-    /**
-     * Frees every snapshot in {@code candidates} that no remaining handle points at, so the last handle going away
-     * releases the captured content instead of leaving it for the whole snapshot TTL.
-     */
     private void releaseUnreferenced(Set<String> candidates) {
         if (candidates.isEmpty()) {
             return;
         }
-        // The caller may hand in an immutable set, so the filtering works on its own copy
         Set<String> releasable = new HashSet<>(candidates);
         Set<String> stillReferenced = new HashSet<>();
         tokenCache.values().forEach(token -> {
@@ -303,8 +266,6 @@ public class DbLargeValueTokenServiceImpl implements IDbLargeValueTokenService {
         if (store == null) {
             return;
         }
-        // A snapshot that is still being captured (or is being downloaded) must survive even when no handle points at
-        // it right now, otherwise a release from the client kills the rest of a running query.
         releasable.stream().filter(store::isIdle).forEach(store::release);
     }
 

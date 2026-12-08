@@ -17,6 +17,7 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.Statement;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -140,9 +141,12 @@ class DefaultDBManagerExportStreamingTest {
                             writes.add((String) args[0]);
                         }
                         if ("logInfo".equals(method.getName())) {
-                            @SuppressWarnings("unchecked")
-                            Map<String, Object> details = args.length == 3
-                                    ? (Map<String, Object>) args[2] : Map.of();
+                            Map<String, Object> details = Map.of();
+                            if (args.length == 3 && args[2] instanceof Map<?, ?> rawDetails) {
+                                Map<String, Object> copied = new HashMap<>();
+                                rawDetails.forEach((key, value) -> copied.put(String.valueOf(key), value));
+                                details = copied;
+                            }
                             events.add(new LogEvent((String) args[0], (String) args[1], details));
                         }
                         return defaultValue(method.getReturnType());

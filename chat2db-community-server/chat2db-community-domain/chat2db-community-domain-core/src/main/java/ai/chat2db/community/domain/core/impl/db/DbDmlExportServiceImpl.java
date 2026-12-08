@@ -179,7 +179,6 @@ public class DbDmlExportServiceImpl implements IDbDmlExportService {
             try {
                 DefaultSQLExecutor.getInstance().execute(Chat2DBContext.getConnection(), plan.getSql(), headerList -> {
                     includedIndexes.addAll(sqlExecutionPolicyManager.includedColumnIndexes(plan, headerList));
-                    // The query result export always writes the header row, like the Excel head did.
                     writeCsvHeader(csvWriter, select(headerList, includedIndexes));
                 }, dataList -> {
                     writeCsvRow(csvWriter, select(dataList, includedIndexes));

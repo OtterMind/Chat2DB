@@ -124,7 +124,6 @@ class LargeValueTokenServiceTest {
                 snapshot.getSnapshotId()));
         assertTrue(store.exists(snapshot.getSnapshotId()));
 
-        // Age the only handle past its lifetime, then let the next attach run the cleanup
         service.requireValid(cell.getLargeValueId()).setExpiresAt(Instant.now().minusSeconds(1));
         ResultCell next = largeTextCell();
         ResultSnapshot other = store.register();
@@ -342,7 +341,6 @@ class LargeValueTokenServiceTest {
     private static ResultCell largeTextCell() {
         return ResultCell.builder()
                 .value("[LONGTEXT] 20.00 MB")
-                // The snapshot captures the materialized content, so the cell must carry it
                 .rawValue("complete content")
                 .largeValue(true)
                 .truncated(true)

@@ -1,12 +1,12 @@
 package ai.chat2db.community.web.api.adapter.db.cell;
 
-// Lives in the start module because only this module sees the domain implementation and the real snapshot store at once.
-
 import ai.chat2db.community.domain.api.model.db.CellValueChunk;
 import ai.chat2db.community.domain.api.model.db.CellValueDownload;
 import ai.chat2db.community.domain.api.model.db.LargeValueReference;
 import ai.chat2db.community.domain.api.model.request.db.DbCellValueChunkReadRequest;
+import ai.chat2db.community.domain.api.model.result.snapshot.ResultCursorHold;
 import ai.chat2db.community.domain.api.model.result.snapshot.ResultSnapshot;
+import ai.chat2db.community.domain.api.model.result.snapshot.ResultSnapshotCell;
 import ai.chat2db.community.domain.api.model.result.snapshot.SnapshotReadChunk;
 import ai.chat2db.community.domain.core.impl.db.DbCellValueServiceImpl;
 import ai.chat2db.community.storage.snapshot.FileResultSnapshotStore;
@@ -16,13 +16,21 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.ObjectProvider;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.io.Reader;
+import java.io.StringReader;
+import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.Clob;
 import java.util.Base64;
 import java.util.Comparator;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.zip.CRC32;
 import java.util.zip.Deflater;
 
@@ -30,10 +38,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/**
- * Serves large values through the real snapshot store and checks the properties the shipped clients rely on: byte exact
- * chunks, valid base64 downloads, reported encodings and the sniffed display mode of binary content.
- */
 class CellValueSnapshotReadIntegrationTest {
 
     private Path root;
@@ -58,7 +62,6 @@ class CellValueSnapshotReadIntegrationTest {
                     try {
                         Files.deleteIfExists(path);
                     } catch (IOException ignored) {
-                        // best effort cleanup of a temp directory
                     }
                 });
             }
@@ -72,8 +75,6 @@ class CellValueSnapshotReadIntegrationTest {
         store.capture(snapshot.getSnapshotId(), 0, 0, text);
         LargeValueReference reference = reference(snapshot, "TEXT", "LONGTEXT");
 
-        // Chunks are exact byte windows, so a character can straddle two of them: the bytes are concatenated first and
-        // decoded once, which is the contract the shipped clients follow.
         ByteArrayOutputStream assembled = new ByteArrayOutputStream();
         long offset = 0L;
         int guard = 0;
@@ -113,8 +114,6 @@ class CellValueSnapshotReadIntegrationTest {
 
         CellValueDownload download = service.prepareDownload(reference(snapshot, "TEXT", "LONGTEXT"), "base64");
         String encoded = new String(download.getInputStream().readAllBytes(), StandardCharsets.US_ASCII);
-        // A window that is not a multiple of three bytes would produce an interior padding character and a strict
-        // decoder would reject the concatenation.
         byte[] decoded = Base64.getDecoder().decode(encoded.strip());
         assertEquals(text, new String(decoded, StandardCharsets.UTF_8));
     }
@@ -140,8 +139,6 @@ class CellValueSnapshotReadIntegrationTest {
         store.capture(snapshot.getSnapshotId(), 0, 0, text);
         LargeValueReference reference = reference(snapshot, "TEXT", "LONGTEXT");
 
-        // Character offsets: the store slices by bytes, so every window boundary that splits a character used to shift
-        // the resolved offset and inject replacement characters.
         StringBuilder assembled = new StringBuilder();
         long offset = 0L;
         int guard = 0;
@@ -161,7 +158,6 @@ class CellValueSnapshotReadIntegrationTest {
         }
         assertEquals(text, assembled.toString());
 
-        // Random access in the middle of the value must land on a real character as well
         CellValueChunk middle = service.readChunk(request(reference, 200_000L, 64, null));
         assertEquals(text.substring(200_000, 200_064), middle.getValue());
     }
@@ -174,7 +170,6 @@ class CellValueSnapshotReadIntegrationTest {
 
         CellValueDownload download = service.prepareDownload(reference(snapshot, "TEXT", "LONGTEXT"), "raw");
         byte[] head = download.getInputStream().readNBytes(4096);
-        // The client discards the result set while the download is still running
         store.release(snapshot.getSnapshotId());
         byte[] rest = download.getInputStream().readAllBytes();
         download.getInputStream().close();
@@ -186,6 +181,129 @@ class CellValueSnapshotReadIntegrationTest {
                 "a running download must receive every byte even after a release");
         assertFalse(store.exists(snapshot.getSnapshotId()),
                 "the deferred release happens once the download is finished");
+    }
+
+    @Test
+    void sequentialTextReadsOnLeasedMultiByteClobOpenStreamOnceAndPreserveSizeBytes() {
+        String text = "中".repeat(700_000);
+        AtomicInteger streamOpens = new AtomicInteger();
+        Clob clob = new CountingClob(text, streamOpens);
+        ResultSnapshot snapshot = store.register(new ResultCursorHold() {
+            @Override
+            public void close() {
+            }
+        });
+        ResultSnapshotCell cell = store.lease(snapshot.getSnapshotId(), 0, 0, clob);
+        LargeValueReference reference = reference(snapshot, "TEXT", "CLOB");
+
+        StringBuilder assembled = new StringBuilder();
+        CellValueChunk chunk0 = service.readChunk(request(reference, 0L, 65_536, "text"));
+        assertEquals(1, streamOpens.get(), "first format=text chunk must open stream once");
+        assertEquals(700_000L, chunk0.getSizeBytes(), "partial read must not shrink sizeBytes");
+        assertEquals(700_000L, cell.getSizeBytes());
+        assembled.append(chunk0.getValue());
+
+        long offset = chunk0.getNextOffset();
+        CellValueChunk chunk1 = service.readChunk(request(reference, offset, 65_536, "text"));
+        assertEquals(1, streamOpens.get(), "sequential format=text chunk must reuse open stream");
+        assertEquals(700_000L, chunk1.getSizeBytes());
+        assembled.append(chunk1.getValue());
+        offset = chunk1.getNextOffset();
+
+        int guard = 0;
+        long lastSizeBytes = chunk1.getSizeBytes();
+        while (true) {
+            CellValueChunk chunk = service.readChunk(request(reference, offset, 65_536, "text"));
+            assembled.append(chunk.getValue());
+            lastSizeBytes = chunk.getSizeBytes();
+            offset = chunk.getNextOffset();
+            assertTrue(++guard < 100);
+            if (chunk.isEof()) {
+                break;
+            }
+        }
+        assertEquals(1, streamOpens.get(), "entire sequential read must open stream once");
+        assertEquals(text, assembled.toString());
+        assertEquals(2_100_000L, lastSizeBytes);
+        assertEquals(2_100_000L, cell.getSizeBytes());
+        store.release(snapshot.getSnapshotId());
+    }
+
+    private static final class CountingClob implements Clob {
+
+        private final String value;
+        private final AtomicInteger streamOpens;
+
+        private CountingClob(String value, AtomicInteger streamOpens) {
+            this.value = value;
+            this.streamOpens = streamOpens;
+        }
+
+        @Override
+        public long length() {
+            return value.length();
+        }
+
+        @Override
+        public String getSubString(long pos, int length) {
+            return value.substring((int) pos - 1, (int) pos - 1 + length);
+        }
+
+        @Override
+        public InputStream getAsciiStream() {
+            return new ByteArrayInputStream(value.getBytes(StandardCharsets.US_ASCII));
+        }
+
+        @Override
+        public Reader getCharacterStream() {
+            streamOpens.incrementAndGet();
+            return new StringReader(value);
+        }
+
+        @Override
+        public long position(String searchstr, long start) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public long position(Clob searchstr, long start) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public int setString(long pos, String str) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public int setString(long pos, String str, int offset, int len) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public OutputStream setAsciiStream(long pos) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Writer setCharacterStream(long pos) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void truncate(long len) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void free() {
+        }
+
+        @Override
+        public Reader getCharacterStream(long pos, long length) {
+            streamOpens.incrementAndGet();
+            return new StringReader(value.substring((int) pos - 1, (int) pos - 1 + (int) length));
+        }
     }
 
     private LargeValueReference reference(ResultSnapshot snapshot, String valueType, String columnType) {
@@ -231,9 +349,6 @@ class CellValueSnapshotReadIntegrationTest {
         };
     }
 
-    /**
-     * A one pixel PNG, enough for the magic byte sniffing to recognise an image.
-     */
     private static byte[] tinyPng() {
         byte[] ihdr = {0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0};
         byte[] idat = deflate(new byte[]{0, (byte) 0xFF, 0, 0});

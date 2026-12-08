@@ -12,57 +12,70 @@ import java.util.Base64;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
-/**
- * Reads the cells a snapshot leased from the live cursor of the execution that produced them.
- * <p>
- * Such a value never left the database, so a chunk is fetched from its {@code Clob} or {@code Blob} while the client
- * asks for it: a text value through a {@link CursorTextReader}, which keeps only the window a slice still needs, and a
- * binary value at its offset directly.
- */
 class LeasedCellReader {
 
-    /**
-     * One reader per leased text cell, kept while its snapshot lives, so a sequential read walks the cursor once
-     * instead of restarting from the beginning for every chunk.
-     */
     private final Map<String, Map<Long, CursorTextReader>> textReaders = new ConcurrentHashMap<>();
 
     SnapshotReadChunk read(ResultSnapshot snapshot, ResultSnapshotCell cell, Object handle, long offset, int limit) {
-        if (handle instanceof Blob blob) {
-            byte[] binary = blobSlice(cell, blob, offset, limit);
-            long nextOffset = offset + binary.length;
-            return SnapshotReadChunk.builder()
-                    .value(Base64.getEncoder().encodeToString(binary))
-                    .offset(offset)
-                    .nextOffset(nextOffset)
-                    .eof(binary.length == 0 || nextOffset >= cell.getSizeBytes())
-                    .sizeBytes(cell.getSizeBytes())
-                    .sizeChars(null)
-                    .build();
+        if (snapshot.hasExpiredCursorHold()) {
+            expireSnapshot(snapshot, cell);
+            throw new BusinessException("largeCellValue.snapshotExpired");
         }
-        CursorTextReader reader = textReaders
-                .computeIfAbsent(snapshot.getSnapshotId(), key -> new ConcurrentHashMap<>())
-                .computeIfAbsent(ResultSnapshot.cellKey(cell.getRowIndex(), cell.getColumnIndex()),
-                        key -> new CursorTextReader((Clob) handle));
-        byte[] text = reader.slice(offset, limit);
-        long nextOffset = offset + text.length;
-        // The byte size of a text value is only known once it has been read to the end, so it grows while it is read
-        cell.setSizeBytes(reader.knownSizeBytes());
-        return SnapshotReadChunk.builder()
-                .value(Base64.getEncoder().encodeToString(text))
-                .offset(offset)
-                .nextOffset(nextOffset)
-                .eof(reader.isComplete() && nextOffset >= reader.knownSizeBytes())
-                .sizeBytes(reader.knownSizeBytes())
-                .sizeChars(cell.getSizeChars())
-                .build();
+        snapshot.touchCursorHolds();
+        try {
+            if (handle instanceof Blob blob) {
+                byte[] binary = blobSlice(cell, blob, offset, limit);
+                long nextOffset = offset + binary.length;
+                snapshot.touchCursorHolds();
+                return SnapshotReadChunk.builder()
+                        .value(Base64.getEncoder().encodeToString(binary))
+                        .offset(offset)
+                        .nextOffset(nextOffset)
+                        .eof(binary.length == 0 || nextOffset >= cell.getSizeBytes())
+                        .sizeBytes(cell.getSizeBytes())
+                        .sizeChars(null)
+                        .build();
+            }
+            if (!(handle instanceof Clob clob)) {
+                throw new BusinessException("largeCellValue.snapshotReadFailed", new Object[]{"leased value"});
+            }
+            CursorTextReader reader = textReaders
+                    .computeIfAbsent(snapshot.getSnapshotId(), key -> new ConcurrentHashMap<>())
+                    .computeIfAbsent(ResultSnapshot.cellKey(cell.getRowIndex(), cell.getColumnIndex()),
+                            key -> new CursorTextReader(clob));
+            CursorTextReader.SliceResult slice = reader.slice(offset, limit);
+            if (slice.complete()) {
+                cell.setSizeBytes(slice.knownSizeBytes());
+            }
+            long reportedSizeBytes = slice.complete()
+                    ? slice.knownSizeBytes()
+                    : Math.max(cell.getSizeBytes(), slice.knownSizeBytes());
+            boolean eof = slice.complete() && slice.nextOffset() >= slice.knownSizeBytes();
+            snapshot.touchCursorHolds();
+            return SnapshotReadChunk.builder()
+                    .value(Base64.getEncoder().encodeToString(slice.bytes()))
+                    .offset(offset)
+                    .nextOffset(slice.nextOffset())
+                    .eof(eof)
+                    .sizeBytes(reportedSizeBytes)
+                    .sizeChars(cell.getSizeChars())
+                    .build();
+        } catch (BusinessException e) {
+            if (snapshot.hasExpiredCursorHold()) {
+                expireSnapshot(snapshot, cell);
+                throw new BusinessException("largeCellValue.snapshotExpired", null, e);
+            }
+            throw e;
+        }
     }
 
-    /**
-     * Forgets the readers of a snapshot whose content is gone, so its cursors are not read again.
-     */
     void discard(String snapshotId) {
         textReaders.remove(snapshotId);
+    }
+
+    private void expireSnapshot(ResultSnapshot snapshot, ResultSnapshotCell cell) {
+        discard(snapshot.getSnapshotId());
+        cell.setMemoryValue(null);
     }
 
     private byte[] blobSlice(ResultSnapshotCell cell, Blob blob, long offset, int limit) {

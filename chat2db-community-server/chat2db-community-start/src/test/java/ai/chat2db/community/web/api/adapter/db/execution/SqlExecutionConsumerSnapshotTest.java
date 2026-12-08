@@ -1,8 +1,5 @@
 package ai.chat2db.community.web.api.adapter.db.execution;
 
-// Lives in the start module because the event context it needs is package private, while only this module can see
-// the web, domain and storage implementations at once.
-
 import ai.chat2db.community.domain.api.model.db.LargeValueToken;
 import ai.chat2db.community.web.api.model.request.db.SqlEditorExecuteRequest;
 import ai.chat2db.community.domain.api.model.request.db.DbExecuteResultEnhanceRequest;
@@ -34,11 +31,6 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/**
- * Covers the desktop capture path end to end at the wiring level: the streaming consumer must register complete large
- * values in a real snapshot, hand the client a readable id, drop the duplicate raw copy, keep row positions absolute
- * across batches, and leave the content where it is when the execution ends.
- */
 class SqlExecutionConsumerSnapshotTest {
 
     @Test
@@ -71,7 +63,6 @@ class SqlExecutionConsumerSnapshotTest {
 
         consumer.rows(result, rows);
 
-        // Registering a value must not touch the disk: a value is only encoded and written when it is read
         try (var entries = Files.list(root)) {
             assertEquals(0L, entries.filter(Files::isDirectory).count(),
                     "a value nobody read must not be written to disk");
@@ -89,7 +80,6 @@ class SqlExecutionConsumerSnapshotTest {
         assertEquals(text.length(), assembled.length(), "the snapshot must serve the complete value");
         assertEquals(text, assembled, "the snapshot must serve the complete value");
 
-        // Row batches of the same result share one snapshot and keep advancing the absolute row offset
         ResultCell second = ResultCell.builder()
                 .value("第二批…")
                 .rawValue("second batch")
@@ -131,8 +121,6 @@ class SqlExecutionConsumerSnapshotTest {
         consumer.rows(firstResult, firstResult.getDataList());
         String snapshotId = tokenService.requireValid(first.getLargeValueId()).getSnapshotId();
 
-        // The client hands back the handles it knows while the query is still streaming: the running capture must not
-        // lose the snapshot, otherwise every later batch would come back without a readable value.
         tokenService.releaseTokens(List.of(first.getLargeValueId()));
         assertTrue(store.exists(snapshotId), "a release must not free a snapshot the execution still writes to");
 
@@ -144,7 +132,6 @@ class SqlExecutionConsumerSnapshotTest {
         consumer.close();
         assertTrue(store.exists(snapshotId), "the valid handle of the later batch still needs the content");
 
-        // Once the client discards that handle too, the content goes away immediately
         tokenService.releaseTokens(List.of(second.getLargeValueId()));
         assertFalse(store.exists(snapshotId),
                 "a snapshot without handles is freed instead of waiting for the snapshot TTL");
@@ -193,10 +180,6 @@ class SqlExecutionConsumerSnapshotTest {
                 .build();
     }
 
-    /**
-     * Snapshot chunks are byte windows, so they must be concatenated and decoded once: a boundary may fall inside a
-     * multi-byte character.
-     */
     private static String readAll(IResultSnapshotStore store, LargeValueToken token) {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         long offset = 0L;

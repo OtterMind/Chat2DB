@@ -7,7 +7,9 @@ import org.junit.jupiter.api.Test;
 import java.lang.reflect.Proxy;
 import java.math.BigDecimal;
 import java.sql.Connection;
+import java.sql.DatabaseMetaData;
 import java.sql.DriverManager;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
@@ -28,7 +30,6 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** Chunking and parameter-binding semantics of the parameterized batch used by the import write path. */
 class DefaultSQLExecutorParameterizedBatchTest {
 
     private static final String INSERT_ONE = "INSERT INTO records VALUES (?)";
@@ -257,6 +258,50 @@ class DefaultSQLExecutorParameterizedBatchTest {
             connection.rollback();
             assertEquals(0, countRecords(connection));
         }
+    }
+
+    @Test
+    void mysqlRewritePreservesPositiveCountsAndFallsBackWhenRowCountIsNegative() {
+        assertEquals(2L, executeMockMySqlBatch(new int[]{1, Statement.SUCCESS_NO_INFO}, 1L));
+        assertEquals(2L, executeMockMySqlBatch(new int[]{1, Statement.SUCCESS_NO_INFO}, -1L));
+        assertEquals(2L, executeMockMySqlBatch(
+                new int[]{Statement.SUCCESS_NO_INFO, Statement.SUCCESS_NO_INFO}, -1L));
+        assertEquals(0L, executeMockMySqlBatch(
+                new int[]{Statement.SUCCESS_NO_INFO, Statement.SUCCESS_NO_INFO}, 0L));
+    }
+
+    private static long executeMockMySqlBatch(int[] batchCounts, long rowCountResult) {
+        DatabaseMetaData metaData = (DatabaseMetaData) Proxy.newProxyInstance(
+                DefaultSQLExecutorParameterizedBatchTest.class.getClassLoader(),
+                new Class<?>[]{DatabaseMetaData.class},
+                (proxy, method, args) -> "getDatabaseProductName".equals(method.getName()) ? "MySQL" : null);
+        PreparedStatement preparedStatement = (PreparedStatement) Proxy.newProxyInstance(
+                DefaultSQLExecutorParameterizedBatchTest.class.getClassLoader(),
+                new Class<?>[]{PreparedStatement.class},
+                (proxy, method, args) -> "executeBatch".equals(method.getName()) ? batchCounts : null);
+        ResultSet rowCountRs = (ResultSet) Proxy.newProxyInstance(
+                DefaultSQLExecutorParameterizedBatchTest.class.getClassLoader(),
+                new Class<?>[]{ResultSet.class},
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "next" -> true;
+                    case "getLong" -> rowCountResult;
+                    default -> null;
+                });
+        Statement rowCountStatement = (Statement) Proxy.newProxyInstance(
+                DefaultSQLExecutorParameterizedBatchTest.class.getClassLoader(),
+                new Class<?>[]{Statement.class},
+                (proxy, method, args) -> "executeQuery".equals(method.getName()) ? rowCountRs : null);
+        Connection connection = (Connection) Proxy.newProxyInstance(
+                DefaultSQLExecutorParameterizedBatchTest.class.getClassLoader(),
+                new Class<?>[]{Connection.class},
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "getMetaData" -> metaData;
+                    case "prepareStatement" -> preparedStatement;
+                    case "createStatement" -> rowCountStatement;
+                    default -> null;
+                });
+        return DefaultSQLExecutor.getInstance().executeParameterizedBatchWithCounts(
+                connection, INSERT_ONE, integerRows(batchCounts.length), null, null, 500);
     }
 
     private static Connection withoutTransactionControl(Connection connection) {

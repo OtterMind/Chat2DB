@@ -323,7 +323,6 @@ public class DefaultDBManager implements IDbManager {
     @Override
     public void exportTableData(Connection connection, String databaseName, String schemaName, String tableName,
             TaskExecutionContext context) {
-        // Read the table with a single streaming query; paging by OFFSET re-reads every skipped row.
         exportTableData(connection, databaseName, schemaName, tableName, context, DEFAULT_EXPORT_BATCH_SIZE);
     }
 

@@ -26,10 +26,6 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 
-/**
- * In-memory {@link IResultSnapshotStore} for domain tests, so they do not depend on the storage module. Content larger
- * than the spill limit is written to the temp root, which keeps size and release assertions meaningful.
- */
 class InMemoryResultSnapshotStore implements IResultSnapshotStore {
 
     private static final long SPILL_BYTES = 1024 * 1024L;
@@ -40,14 +36,8 @@ class InMemoryResultSnapshotStore implements IResultSnapshotStore {
 
     private final Map<String, Instant> expiresAt = new ConcurrentHashMap<>();
 
-    /**
-     * Cursors the test leased values from, closed when the snapshot goes away.
-     */
     private final Map<String, List<ResultCursorHold>> cursorHolds = new ConcurrentHashMap<>();
 
-    /**
-     * Cells the test wants the capture to fail for, keyed as {@code row:column}.
-     */
     private final Set<String> failingCells = ConcurrentHashMap.newKeySet();
 
     private final Map<String, Integer> leases = new ConcurrentHashMap<>();
@@ -113,10 +103,6 @@ class InMemoryResultSnapshotStore implements IResultSnapshotStore {
         }
     }
 
-    /**
-     * The fake has no cursor to keep, so it reads the handle once and serves the bytes like any other capture. Tests that
-     * assert the leased read path use the file store instead.
-     */
     @Override
     public ResultSnapshotCell lease(String snapshotId, int rowIndex, int columnIndex, Object handle) {
         return capture(snapshotId, rowIndex, columnIndex, readHandle(handle));
@@ -136,9 +122,6 @@ class InMemoryResultSnapshotStore implements IResultSnapshotStore {
         throw new IllegalArgumentException("a leased value must be a Clob or a Blob");
     }
 
-    /**
-     * Makes the next capture of one cell throw, so a test can prove a single bad value does not fail the statement.
-     */
     public void failCaptureAt(int rowIndex, int columnIndex) {
         failingCells.add(rowIndex + ":" + columnIndex);
     }
@@ -212,7 +195,6 @@ class InMemoryResultSnapshotStore implements IResultSnapshotStore {
 
     @Override
     public void flushToDisk(String snapshotId) {
-        // Everything stays in memory in this fake, so there is nothing to move to disk.
     }
 
     @Override

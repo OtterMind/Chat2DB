@@ -41,9 +41,6 @@ import { getLargeCellDisplayMessage, getLargeCellErrorMessage } from './largeCel
 import JsonAwareMonacoEditor from './JsonAwareMonacoEditor';
 import { getResultFieldAtTableColumn } from '../ResultSetTable/columnState';
 
-/**
- * Picks the viewer that makes sense for the cell type, so an image does not open as mojibake text.
- */
 function defaultViewerModeFor(valueType?: string | null): LargeCellViewerMode {
   const normalized = String(valueType || '').toUpperCase();
   if (normalized === LARGE_VALUE_TYPE.IMAGE) {
@@ -256,8 +253,6 @@ const ViewData = forwardRef((_props: IProps, ref: ForwardedRef<ViewDataRef>) => 
     };
   }, [isLargeValue, viewerMode, displayMode, latestChunk?.eof, largeValueViewerValue, largeValueMeta, viewData]);
 
-  // The cell metadata can be incomplete (for example when a blob only turns out to be an image once it is read),
-  // so the display mode reported with the first loaded chunk has the final say unless the user picked a view.
   useEffect(() => {
     if (!isLargeValue || viewerModeTouchedRef.current) {
       return;
@@ -339,7 +334,6 @@ const ViewData = forwardRef((_props: IProps, ref: ForwardedRef<ViewDataRef>) => 
         }
         const decoded = decodeLargeCellChunk(chunk);
         if (!chunk.eof && chunk.nextOffset <= chunk.offset) {
-          // A chunk that carries no progress would spin here forever
           throw Object.assign(new Error(LARGE_CELL_ERROR_MESSAGE.LOAD_FAILED), {
             errorCode: LARGE_CELL_ERROR_CODE.READ_FAILED,
           });
