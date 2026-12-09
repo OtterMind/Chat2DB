@@ -31,7 +31,7 @@ class AiModelConfigServiceImplPresetCatalogTest {
                 .findFirst()
                 .orElseThrow();
 
-        assertEquals(List.of("MiniMax-M3", "MiniMax-M2.7"), minimax.getModels());
+        assertEquals(List.of("MiniMax-M3", "MiniMax-M4", "MiniMax-M2.7"), minimax.getModels());
     }
 
     @Test
@@ -43,6 +43,9 @@ class AiModelConfigServiceImplPresetCatalogTest {
         assertTrue(options.stream().anyMatch(option ->
                 AiProviderEnum.MINIMAX.name().equals(option.getProvider())
                         && "MiniMax-M3".equals(option.getModel())));
+        assertTrue(options.stream().anyMatch(option ->
+                AiProviderEnum.MINIMAX.name().equals(option.getProvider())
+                        && "MiniMax-M4".equals(option.getModel())));
         assertTrue(options.stream().anyMatch(option ->
                 AiProviderEnum.MINIMAX.name().equals(option.getProvider())
                         && "MiniMax-M2.7".equals(option.getModel())));
