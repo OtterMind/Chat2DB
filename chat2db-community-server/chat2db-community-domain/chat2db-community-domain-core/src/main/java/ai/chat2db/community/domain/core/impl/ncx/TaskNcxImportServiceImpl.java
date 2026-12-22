@@ -169,8 +169,15 @@ public class TaskNcxImportServiceImpl implements ITaskNcxImportService {
                         WorkspaceDataSource dataSourceDO;
                         if (null != dataBaseType) {
                             File credentials = new File(config + File.separator + ExportConstants.CONFIG_CREDENTIALS_FILE);
-                            DefaultValueEncryptor defaultValueEncryptor = new DefaultValueEncryptor(DefaultValueEncryptor.getLocalSecretKey());
-                            JSONObject credentialsJson = JSON.parseObject(defaultValueEncryptor.decryptValue(Files.readAllBytes(credentials.toPath())));
+                            JSONObject credentialsJson = null;
+                            if (credentials.isFile()) {
+                                DefaultValueEncryptor defaultValueEncryptor = new DefaultValueEncryptor(DefaultValueEncryptor.getLocalSecretKey());
+                                try {
+                                    credentialsJson = JSON.parseObject(defaultValueEncryptor.decryptValue(Files.readAllBytes(credentials.toPath())));
+                                } catch (Exception e) {
+                                    log.warn("Cannot decrypt DBeaver credentials for connection {}, importing without password: {}", key, e.getMessage());
+                                }
+                            }
                             dataSourceDO = new WorkspaceDataSource();
                             dataSourceDO.setAlias(configurations.getString("name"));
                             dataSourceDO.setHost(configuration.getString("host"));
@@ -181,10 +188,12 @@ public class TaskNcxImportServiceImpl implements ITaskNcxImportService {
                             dataSourceDO.setSsh(sshInfo);
                             if (null != credentialsJson) {
                                 JSONObject userInfo = credentialsJson.getJSONObject(key);
-                                JSONObject userPassword = userInfo.getJSONObject(connection);
-                                dataSourceDO.setUser(userPassword.getString("user"));
-                                String password = userPassword.getString("password");
-                                dataSourceDO.setPassword(password);
+                                JSONObject userPassword = userInfo == null ? null : userInfo.getJSONObject(connection);
+                                if (null != userPassword) {
+                                    dataSourceDO.setUser(userPassword.getString("user"));
+                                    String password = userPassword.getString("password");
+                                    dataSourceDO.setPassword(password);
+                                }
                             }
                             dataSourceDO.setType(dataBaseType.name());
                             n++;
