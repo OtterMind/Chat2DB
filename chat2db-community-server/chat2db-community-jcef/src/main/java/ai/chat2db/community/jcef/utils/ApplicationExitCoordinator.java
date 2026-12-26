@@ -96,7 +96,7 @@ public final class ApplicationExitCoordinator {
         } catch (RuntimeException exception) {
             PendingExit claimedExit;
             synchronized (FRONTEND_STATE_LOCK) {
-                claimedExit = claimPendingExit(dispatchedExit, false);
+                claimedExit = claimPendingExit(dispatchedExit, true);
                 if (claimedExit != null) {
                     frontendReady = false;
                 }
@@ -111,7 +111,7 @@ public final class ApplicationExitCoordinator {
         } catch (RuntimeException exception) {
             log.error("Could not schedule application exit acknowledgement timeout for operation {}",
                     dispatchedExit.operationId(), exception);
-            PendingExit claimedExit = claimPendingExit(dispatchedExit, false);
+            PendingExit claimedExit = claimPendingExit(dispatchedExit, true);
             return claimedExit == null || runFallback(claimedExit);
         }
         return true;
@@ -164,7 +164,15 @@ public final class ApplicationExitCoordinator {
         synchronized (FRONTEND_STATE_LOCK) {
             frontendReady = false;
             PendingExit currentExit = PENDING_EXIT.get();
-            pendingExit = currentExit == null ? null : claimPendingExit(currentExit, false);
+            if (currentExit == null) {
+                return;
+            }
+            pendingExit = claimPendingExit(currentExit, true);
+            // An acknowledgement means the renderer received the request, not that the user agreed.
+            // Claim unacknowledged requests first so a racing acknowledgement cannot strand a prompt.
+            if (pendingExit == null && currentExit.claimIfAcknowledged()) {
+                releasePendingExit(currentExit);
+            }
         }
         if (pendingExit != null) {
             runFallback(pendingExit);
@@ -298,6 +306,10 @@ public final class ApplicationExitCoordinator {
         private boolean claimIfUnacknowledged() {
             return state.compareAndSet(PendingExitState.AWAITING_ACKNOWLEDGEMENT,
                     PendingExitState.CLAIMED);
+        }
+
+        private boolean claimIfAcknowledged() {
+            return state.compareAndSet(PendingExitState.ACKNOWLEDGED, PendingExitState.CLAIMED);
         }
 
         private boolean claim() {

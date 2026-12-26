@@ -79,7 +79,7 @@ class ApplicationExitCoordinatorTest {
     }
 
     @Test
-    void rendererUnavailableFallsBackAndReleasesAcknowledgedRequest() {
+    void reloadingWhileWaitingForUserCancelsExitAndAllowsAnotherRequest() {
         AtomicInteger fallbackCount = new AtomicInteger();
         ManualTimeoutScheduler scheduler = new ManualTimeoutScheduler();
 
@@ -93,13 +93,37 @@ class ApplicationExitCoordinatorTest {
         assertTrue(scheduler.timeoutFuture.isCancelled());
         scheduler.runScheduledTask();
 
-        assertEquals(1, fallbackCount.get());
-        assertFalse(ApplicationExitCoordinator.cancel("acknowledged-test"));
+        assertEquals(0, fallbackCount.get());
+        assertFalse(ApplicationExitCoordinator.isFrontendReady());
+        ApplicationExitCoordinator.markFrontendReady();
         assertTrue(ApplicationExitCoordinator.request("CLOSE", "next-test", () -> {
             fallbackCount.incrementAndGet();
             return true;
-        }));
-        assertEquals(2, fallbackCount.get());
+        }, 20L, new ManualTimeoutScheduler()));
+        assertFalse(ApplicationExitCoordinator.confirm("acknowledged-test"));
+        assertFalse(ApplicationExitCoordinator.cancel("acknowledged-test"));
+        assertTrue(ApplicationExitCoordinator.acknowledge("next-test"));
+        assertEquals(0, fallbackCount.get());
+        assertTrue(ApplicationExitCoordinator.confirm("next-test"));
+        assertEquals(1, fallbackCount.get());
+    }
+
+    @Test
+    void rendererLostBeforeAcknowledgementFallsBackOnlyOnce() {
+        AtomicInteger fallbackCount = new AtomicInteger();
+        ManualTimeoutScheduler scheduler = new ManualTimeoutScheduler();
+        assertTrue(ApplicationExitCoordinator.request("RESTART", "restart-test", () -> {
+            fallbackCount.incrementAndGet();
+            return true;
+        }, 20L, scheduler));
+
+        ApplicationExitCoordinator.markFrontendUnavailable();
+        ApplicationExitCoordinator.markFrontendUnavailable();
+        assertTrue(scheduler.timeoutFuture.isCancelled());
+        scheduler.runScheduledTask();
+        assertFalse(ApplicationExitCoordinator.acknowledge("restart-test"));
+        assertFalse(ApplicationExitCoordinator.confirm("restart-test"));
+        assertEquals(1, fallbackCount.get());
     }
 
     @Test
@@ -176,6 +200,21 @@ class ApplicationExitCoordinatorTest {
 
         assertEquals(1, fallbackCount.get());
         assertFalse(ApplicationExitCoordinator.cancel("rejection-test"));
+    }
+
+    @Test
+    void schedulerRejectionAfterAcknowledgementStillWaitsForUser() {
+        AtomicInteger fallbackCount = new AtomicInteger();
+        assertTrue(ApplicationExitCoordinator.request("CLOSE", "acknowledged-test", () -> {
+            fallbackCount.incrementAndGet();
+            return true;
+        }, 20L, (task, delayMillis) -> {
+            assertTrue(ApplicationExitCoordinator.acknowledge("acknowledged-test"));
+            throw new RejectedExecutionException("scheduler stopped");
+        }));
+
+        assertEquals(0, fallbackCount.get());
+        assertTrue(ApplicationExitCoordinator.cancel("acknowledged-test"));
     }
 
     @Test
