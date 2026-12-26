@@ -11,6 +11,8 @@ import {
   settleTrackedCommandLineResponse,
 } from './requestSettlement';
 import { redactForLog } from './redactForLog';
+// The backend reports large-value failures as i18n keys, so the raw toast would show the key itself.
+import { getLargeCellDisplayMessage } from '@/blocks/SearchResult/components/ViewData/largeCellValueMessage';
 
 export interface ICommandLineRequest {
   requestUrl: string;
@@ -168,7 +170,7 @@ export const pushMessageFlow = (_data) => {
       reportError: (request, message) => {
         switch (request.options.errorLevel) {
           case 'toast':
-            staticMessage.error(message.errorMessage);
+            staticMessage.error(getLargeCellDisplayMessage(message.errorMessage));
             break;
           case 'notification':
             useGlobalStore?.getState()?.systemErrorMessageApi?.({
