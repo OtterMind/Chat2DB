@@ -31,7 +31,14 @@ class BigQuerySqlImportTest {
     @ParameterizedTest
     @ValueSource(strings = {"UTF-8", "UTF-16LE"})
     void importsWholeBigQueryBlocksAndPreservesStatementOrder(String encoding, @TempDir Path dir) throws Exception {
-        String block = "BEGIN\n  SELECT '''café;value''';\n  SELECT 2;\nEND";
+        String block = """
+                BEGIN
+                  IF TRUE THEN
+                    SELECT CASE WHEN TRUE THEN IF(TRUE, '''café;value''', 'other') ELSE '' END;
+                    SELECT CASE WHEN TRUE THEN CASE WHEN FALSE THEN 1 ELSE 2 END ELSE 0 END;
+                  END IF;
+                END
+                """.strip();
         String next = "SELECT 3";
         Charset charset = Charset.forName(encoding);
         Path file = Files.writeString(dir.resolve("script.sql"), block + ";\n" + next + ";", charset);

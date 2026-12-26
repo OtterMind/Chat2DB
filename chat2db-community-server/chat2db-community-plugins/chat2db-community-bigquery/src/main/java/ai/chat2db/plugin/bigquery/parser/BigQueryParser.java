@@ -297,19 +297,32 @@ public class BigQueryParser extends PgsqlSqlParser {
         private boolean pendingEnd;
         private boolean pendingEndAtStatementStart;
         private boolean pendingExceptionHandler;
-        private boolean nonControlToken;
+        private char pathSeparator;
+        private int caseExpressionDepth;
 
         void acceptToken(String token, boolean insideBrackets) {
             if (insideBrackets) {
                 return;
             }
-            if (nonControlToken) {
-                nonControlToken = false;
-                pendingLabel = false;
+            pendingLabel = false;
+            char prefix = pathSeparator;
+            pathSeparator = 0;
+            // '-' and '/' also introduce operands, including 1-CASE and 8/CASE.
+            boolean arithmeticCase = "CASE".equals(token) && (prefix == '-' || prefix == '/');
+            if (prefix != 0 && !arithmeticCase) {
                 atStatementStart = false;
                 return;
             }
-            pendingLabel = false;
+            // THEN and ELSE within expressions cannot start procedural statements.
+            // In particular, IF(...) inside an expression must never push an IF block.
+            if (caseExpressionDepth > 0) {
+                if ("CASE".equals(token)) {
+                    caseExpressionDepth++;
+                } else if ("END".equals(token)) {
+                    caseExpressionDepth--;
+                }
+                return;
+            }
             if (pendingEnd) {
                 boolean endStartedStatement = pendingEndAtStatementStart;
                 pendingEnd = false;
@@ -348,8 +361,10 @@ public class BigQueryParser extends PgsqlSqlParser {
                     atStatementStart = false;
                 }
                 case "CASE" -> {
-                    if (atStatementStart) {
+                    if (atStatementStart && prefix == 0) {
                         blocks.push(ScriptBlock.CASE_STATEMENT);
+                    } else {
+                        caseExpressionDepth++;
                     }
                     atStatementStart = false;
                 }
@@ -419,12 +434,8 @@ public class BigQueryParser extends PgsqlSqlParser {
                 return;
             }
             if (delimiter == '.' || delimiter == '@' || delimiter == '-' || delimiter == '/') {
-                // BigQuery permits reserved keywords in path parts and named/system query
-                // parameters. Treating the following token as a control token would make a
-                // splitter-dependent parse of table targets (including comma lists, DDL and
-                // DML targets) necessary. These punctuation marks cannot introduce a script
-                // block, so they safely suppress control handling for the following token.
-                nonControlToken = true;
+                // Reserved path components and named parameters do not open script blocks.
+                pathSeparator = delimiter;
                 pendingLabel = false;
                 return;
             }
@@ -435,12 +446,12 @@ public class BigQueryParser extends PgsqlSqlParser {
                     // A colon is also permitted in a legacy-style table path. A real label
                     // has already been recognized above, so remaining uses cannot start a
                     // script block with their following identifier.
-                    nonControlToken = true;
+                    pathSeparator = delimiter;
                 }
                 pendingLabel = false;
                 return;
             }
-            nonControlToken = false;
+            pathSeparator = 0;
             pendingLabel = false;
         }
 
@@ -450,7 +461,9 @@ public class BigQueryParser extends PgsqlSqlParser {
             atStatementStart = true;
             pendingLabel = false;
             pendingExceptionHandler = false;
-            nonControlToken = false;
+            pathSeparator = 0;
+            // A path such as project-case can look like subtraction until the boundary.
+            caseExpressionDepth = 0;
             return shouldSplit;
         }
 

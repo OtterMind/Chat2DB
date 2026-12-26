@@ -240,6 +240,35 @@ class BigQueryParserTest {
     }
 
     @Test
+    void caseBranchesInsideIfDoNotOpenProceduralBlocks() {
+        for (String expression : List.of(
+                "CASE WHEN TRUE THEN IF(TRUE, 1, 2) ELSE 0 END",
+                "CASE WHEN TRUE THEN CASE WHEN FALSE THEN 1 ELSE 2 END ELSE 0 END",
+                "1-CASE WHEN TRUE THEN IF(TRUE, 1, 2) ELSE 0 END",
+                "8/CASE WHEN TRUE THEN 1-CASE WHEN FALSE THEN IF(TRUE, 1, 2) ELSE 2 END ELSE 0 END",
+                "CASE WHEN TRUE THEN @case ELSE IF(TRUE, dataset.end, 2) END")) {
+            String block = "IF TRUE THEN SELECT " + expression + "; END IF";
+            Assertions.assertEquals(List.of(block, "SELECT 3"),
+                    sqlOf(parser.parserSqlScript(block + "; SELECT 3;")), expression);
+        }
+    }
+
+    @Test
+    void proceduralBranchesRemainActiveAfterCaseExpressionsAndReservedPaths() {
+        String block = """
+                CASE
+                  WHEN CASE WHEN TRUE THEN IF(TRUE, TRUE, FALSE) ELSE FALSE END THEN
+                    IF TRUE THEN SELECT * FROM project-case; END IF;
+                  ELSE
+                    SELECT CASE WHEN TRUE THEN 1 ELSE IF(TRUE, 2, 3) END;
+                END CASE
+                """.strip();
+
+        Assertions.assertEquals(List.of(block, "SELECT 3"),
+                sqlOf(parser.parserSqlScript(block + "; SELECT 3;")));
+    }
+
+    @Test
     void keepsCaseStatementAndLabeledBlocksTogether() {
         String block = """
                 BEGIN
