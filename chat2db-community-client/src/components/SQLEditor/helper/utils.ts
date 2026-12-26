@@ -45,52 +45,43 @@ export function formatSql(sql: string, dbType?: DatabaseTypeCode): Promise<strin
  */
 
 export function findSqlStatement(curPosition: monaco.IPosition, sqlStatementList: SqlStatement[]) {
-  return (sqlStatementList || []).find(
-    (statement) =>
-      (curPosition.lineNumber > statement.sqlStartRowNum ||
-        (curPosition.lineNumber === statement.sqlStartRowNum && curPosition.column >= statement.sqlStartColNum)) &&
-      (curPosition.lineNumber < statement.sqlEndRowNum ||
-        (curPosition.lineNumber === statement.sqlEndRowNum && curPosition.column <= statement.sqlEndColNum)),
-  );
+  const { lineNumber, column } = curPosition;
+  let atEnd: SqlStatement | undefined;
+  for (const statement of sqlStatementList || []) {
+    const afterStart =
+      lineNumber > statement.sqlStartRowNum ||
+      (lineNumber === statement.sqlStartRowNum && column >= statement.sqlStartColNum);
+    if (!afterStart) continue;
+    if (
+      lineNumber < statement.sqlEndRowNum ||
+      (lineNumber === statement.sqlEndRowNum && column < statement.sqlEndColNum)
+    ) {
+      return statement;
+    }
+    // The parser reports the column after the last token. Prefer a statement starting there.
+    if (lineNumber === statement.sqlEndRowNum && column === statement.sqlEndColNum) {
+      atEnd = statement;
+    }
+  }
+  return atEnd;
 }
 
 export function findNearestSQL(curPosition: monaco.IPosition, sqlStatementList: SqlStatement[]) {
-  const curLine = curPosition.lineNumber;
-  const curCol = curPosition.column;
-
+  const current = findSqlStatement(curPosition, sqlStatementList);
+  if (current) return current;
+  const { lineNumber, column } = curPosition;
   let nearestStatement: SqlStatement | null = null;
   let minDistance = Infinity;
 
-  if (!sqlStatementList) {
-    return null;
-  }
-  for (const statement of sqlStatementList) {
-    let distance;
-
-    // Skip SQL statements outside the cursor's current line.
-    if (curLine < statement.sqlStartRowNum || curLine > statement.sqlEndRowNum) {
-      continue;
-    }
-
-      // Use -1 when the cursor is inside the SQL statement.
-    if (findSqlStatement(curPosition, sqlStatementList)) {
-      distance = -1;
-    } else {
-      // Otherwise calculate the minimum distance to the statement boundaries.
-      const distanceToStart = Math.abs(curCol - statement.sqlStartColNum);
-      const distanceToEnd = Math.abs(curCol - statement.sqlEndColNum);
-      distance = Math.min(distanceToStart, distanceToEnd);
-    }
-
-      // Update the nearest SQL statement.
+  for (const statement of sqlStatementList || []) {
+    // In a gap, only compare boundaries on the same line as the cursor.
+    const distance = Math.min(
+      lineNumber === statement.sqlStartRowNum ? Math.abs(statement.sqlStartColNum - column) : Infinity,
+      lineNumber === statement.sqlEndRowNum ? Math.abs(statement.sqlEndColNum - column) : Infinity,
+    );
     if (distance < minDistance) {
       minDistance = distance;
       nearestStatement = statement;
-    }
-
-      // Return immediately when the statement containing the cursor is found.
-    if (distance === -1) {
-      return statement;
     }
   }
 

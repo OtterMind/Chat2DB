@@ -60,6 +60,7 @@ import {
 } from '@/constants/shortcut';
 import { useStyles } from './style';
 import LocalFileEncodingSelect from '@/components/LocalFileEncodingSelect';
+import { createSqlExecutionTargetSnapshot, resolveSqlExecutionTarget } from '../../core/sqlExecutionTargetSnapshot';
 import {
   SqlParserRequestCoordinator,
   runAfterCommittedSqlParser,
@@ -1003,18 +1004,17 @@ const SQLEditor = forwardRef<SQLEditorRef, SQLEditorProps>(
       const editor = getInstance();
       if (!editor) return;
 
-      const position = editor.getPosition();
-      if (!position) return;
-
+      const snapshot = createSqlExecutionTargetSnapshot(
+        editorRef.current?.getSelectedContent(),
+        editor.getPosition(),
+      );
       await runAfterCommittedSqlParser(
         () => handleSQLParserRightNow(editor.getValue(), dbInfo, true),
         () => {
-          const currentStatement = (sqlStatementListRef.current || []).find(
-            (stmt) => position.lineNumber >= stmt.sqlStartRowNum && position.lineNumber <= stmt.sqlEndRowNum,
+          const { sql } = resolveSqlExecutionTarget(snapshot, (position) =>
+            findSqlStatement(position, sqlStatementListRef.current)?.sql ?? '',
           );
-          if (currentStatement) {
-            action(SQLOptType.EXECUTE_SINGLE_SQL, currentStatement.sql ?? '');
-          }
+          if (sql.trim()) action(SQLOptType.EXECUTE_SINGLE_SQL, sql);
         },
         () => staticMessage.warning(i18n('common.placeholder.select', 'SQL')),
       );

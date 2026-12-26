@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import ts from 'typescript';
+import type { SqlStatement } from '@/typings/sqlParser';
 import {
   SqlParserRequestCoordinator,
   runAfterCommittedSqlParser,
@@ -385,6 +387,53 @@ async function testExplicitSelectionWhenDocumentExceedsParserLimit() {
   assert.deepEqual(executions, [selection, selection, selection]);
 }
 
+async function testSameLineExecutionTargets() {
+  // Load the production helpers without importing the browser-only SQL service or OS detection.
+  const helpers = {} as typeof import('../helper/utils');
+  const source = readFileSync('src/components/SQLEditor/helper/utils.ts', 'utf8');
+  const { outputText } = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+  });
+  new Function('exports', 'require', outputText)(helpers, () => ({ osNow: () => ({ isMac: false }) }));
+  const { findNearestSQL, findSqlStatement } = helpers;
+  const first = { sql: 'SELECT 1;', sqlStartRowNum: 1, sqlStartColNum: 1, sqlEndRowNum: 1, sqlEndColNum: 10 };
+  const second = { ...first, sql: 'SELECT 2;', sqlStartColNum: 11, sqlEndColNum: 20 };
+  const statements = [first, second] as SqlStatement[];
+  const cursor = { lineNumber: 1, column: 15 };
+  assert.equal(findSqlStatement(cursor, statements), second);
+  assert.equal(findNearestSQL(cursor, statements), second);
+  assert.equal(findNearestSQL({ lineNumber: 2, column: 1 }, statements), null);
+  assert.equal(findNearestSQL({ lineNumber: 1, column: 21 }, statements), second);
+
+  // With no whitespace after the delimiter, a token's end column is the next token's start.
+  const adjacent = [first, { ...second, sqlStartColNum: 10, sqlEndColNum: 19 }] as SqlStatement[];
+  assert.equal(findSqlStatement({ lineNumber: 1, column: 10 }, adjacent), adjacent[1]);
+  assert.equal(findSqlStatement({ lineNumber: 1, column: 10 }, statements), first);
+  const multiline = [
+    { ...first, sqlEndRowNum: 2 },
+    { ...second, sqlStartRowNum: 2, sqlEndRowNum: 2 },
+  ] as SqlStatement[];
+  assert.equal(findNearestSQL({ lineNumber: 2, column: 15 }, multiline), multiline[1]);
+  const gap = [
+    { ...first, sqlEndRowNum: 2, sqlEndColNum: 4 },
+    { ...second, sqlStartRowNum: 2, sqlStartColNum: 12, sqlEndRowNum: 3, sqlEndColNum: 6 },
+  ] as SqlStatement[];
+  assert.equal(findNearestSQL({ lineNumber: 2, column: 7 }, gap), gap[0]);
+
+  const selected = createSqlExecutionTargetSnapshot('SELECT 2', cursor);
+  const executions: string[] = [];
+  await runAfterCommittedSqlParser(
+    async () => {
+      cursor.column = 1;
+      return 'committed';
+    },
+    () => {
+      executions.push(resolveSqlExecutionTarget(selected, (pos) => findSqlStatement(pos, statements)?.sql ?? '').sql);
+    },
+  );
+  assert.deepEqual(executions, ['SELECT 2']);
+}
+
 function testProductionExecutionPathsUseCommittedParserState() {
   const editorSource = readFileSync('src/components/SQLEditor/editor/SQLEditor/index.tsx', 'utf8');
   const operationSource = readFileSync(
@@ -402,6 +451,15 @@ function testProductionExecutionPathsUseCommittedParserState() {
   const toolbarExecutionSource = operationSource.slice(
     operationSource.indexOf('const handleExecuteSingleSQL'),
     operationSource.indexOf('const handleShortCutExecuteSQL'),
+  );
+  const gutterExecutionSource = editorSource.slice(
+    editorSource.indexOf('const handleClickExecuteButton'),
+    editorSource.indexOf('const handleHover ='),
+  );
+  assert.match(
+    gutterExecutionSource,
+    /createSqlExecutionTargetSnapshot\([\s\S]*?getSelectedContent\(\)[\s\S]*?getPosition\(\)[\s\S]*?await runAfterCommittedSqlParser\([\s\S]*?resolveSqlExecutionTarget\([\s\S]*?findSqlStatement\(/,
+    'the gutter must prefer the trigger-time selection and otherwise use the decorated statement by row and column',
   );
   const shortcutExecutionSource = operationSource.slice(
     operationSource.indexOf('const handleShortCutExecuteSQL'),
@@ -486,6 +544,7 @@ void Promise.all([
   testDeferredExecutionUsesTriggerTimeSelectionAndCursor(),
   testQuickParserFailureOnlyAllowsCurrentExplicitSelection(),
   testExplicitSelectionWhenDocumentExceedsParserLimit(),
+  testSameLineExecutionTargets(),
   testProductionExecutionPathsUseCommittedParserState(),
 ])
   .then(() => console.log('SQL parser request coordinator tests passed'))
