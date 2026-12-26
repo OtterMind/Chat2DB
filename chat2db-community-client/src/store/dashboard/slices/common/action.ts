@@ -121,8 +121,12 @@ export const createCommonAction: StateCreator<DashboardStore, [['zustand/devtool
     //   history.pushState(null, '', `/dashboard/${id}`);
     // }
     // set({ currentDashboard: null });
-    return getDashboardById({ id }).then((res) => {
-      set({ currentDashboard: res });
+    return getDashboardById({ id }).then((dashboard) => {
+      // A later deletion may still need this detail after the user switches dashboards.
+      set(({ dashboardList }) => ({
+        currentDashboard: dashboard,
+        dashboardList: dashboardList.map((item) => (item.id === id ? dashboard : item)),
+      }));
     });
   },
   refreshCurrentDashboard: () => {
