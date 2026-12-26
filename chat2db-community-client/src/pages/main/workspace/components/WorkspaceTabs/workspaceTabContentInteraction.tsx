@@ -35,12 +35,12 @@ export function WorkspaceTabContentInteraction({
   onActivateRef.current = onActivate;
 
   const activate = useCallback(() => {
-    if (activeRef.current) {
+    if (!isVisible || activeRef.current) {
       return;
     }
     onActivateRef.current();
     activeRef.current = true;
-  }, []);
+  }, [isVisible]);
 
   useEffect(() => {
     if (!isVisible) {
