@@ -145,7 +145,13 @@ export const createCommonAction: StateCreator<DashboardStore, [['zustand/devtool
     return dashboardDetailRequestOwner.run(
       id,
       () => getDashboardById({ id }),
-      (dashboard, layout) => set({ currentDashboard: layout ? { ...dashboard, ...layout } : dashboard }),
+      (dashboard, layout) => {
+        const detail = layout ? { ...dashboard, ...layout } : dashboard;
+        set(({ dashboardList }) => ({
+          currentDashboard: detail,
+          dashboardList: dashboardList.map((item) => (item.id === id ? detail : item)),
+        }));
+      },
     );
   },
   createDashboardChart: createDashboardChartSaver(
