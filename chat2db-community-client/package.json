@@ -31,7 +31,7 @@
     "test:hot-update": "tsx src/store/global/slices/hotUpdate/action.test.ts",
     "test:update-check-schedule": "tsx src/blocks/UpdateDetection/updateCheckSchedule.test.ts",
     "test:active-transactions": "tsx src/blocks/NewTree/components/ActiveTransactionsContent/activeTransactionUtils.test.ts && tsx src/blocks/NewTree/treeMenuGrouping.test.ts",
-    "test:result-pagination": "tsx src/blocks/SearchResult/components/ResultSet/pagination.test.ts",
+    "test:result-pagination": "tsx src/blocks/SearchResult/components/ResultSet/pagination.test.ts && tsx src/components/Pagination/paginationState.test.ts",
     "test:tree-node-path": "tsx src/blocks/NewTree/utils/treeNodePath.test.ts",
     "test:ai-model-config": "tsx src/blocks/AI/components/AIModelConfigModal/modelConfigDefaults.test.ts",
     "test:ai-model-select": "tsx src/blocks/AI/components/AIModelSelect/modelSelectOptions.test.ts",
