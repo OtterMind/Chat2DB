@@ -171,6 +171,61 @@ for (const switchFirst of [true, false]) {
   });
 }
 
+test('a refresh started before a chart save cannot drop the new chart from the next save', async () => {
+  let respond!: (item: IDashboardItem) => void;
+  const pending = new Promise<IDashboardItem>((resolve) => {
+    respond = resolve;
+  });
+  const owner = { ...dashboard(1), chartIds: [10] };
+  let chartId = 20;
+  const writes: IDashboardItem[] = [];
+  const { store } = createStore(async () => page([]), {
+    getDashboardById: () => pending,
+    createChart: async () => chartId++,
+    updateDashboard: async (patch) => {
+      writes.push(patch);
+      return true;
+    },
+  });
+  store.getState().setCurrentDashboard(owner);
+  const refresh = store.getState().refreshCurrentDashboard();
+  await store.getState().createDashboardChart({});
+  respond(owner);
+  await refresh;
+  await store.getState().createDashboardChart({});
+  assert.deepEqual(writes.map((patch) => patch.chartIds), [[10, 20], [10, 20, 21]]);
+});
+
+test('returning to a dashboard during a save retains both the selection and the saved layout', async () => {
+  let respond!: (item: IDashboardItem) => void;
+  const pending = new Promise<IDashboardItem>((resolve) => {
+    respond = resolve;
+  });
+  let finish!: (ok: boolean) => void;
+  const saving = new Promise<boolean>((resolve) => {
+    finish = resolve;
+  });
+  const owner = { ...dashboard(1), chartIds: [10] };
+  const { store } = createStore(async () => page([]), {
+    getDashboardById: () => pending,
+    createChart: async () => 20,
+    updateDashboard: () => saving,
+  });
+  store.getState().setCurrentDashboard(owner);
+  const save = store.getState().createDashboardChart({});
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  store.getState().setCurrentDashboard(dashboard(2));
+  const selection = store.getState().getDashboardById(1);
+  finish(true);
+  await save;
+  assert.equal(store.getState().currentDashboard?.id, 2);
+  respond({ ...owner, name: 'Updated title' });
+  await selection;
+  assert.equal(store.getState().currentDashboard?.id, 1);
+  assert.equal(store.getState().currentDashboard?.name, 'Updated title');
+  assert.deepEqual(store.getState().currentDashboard?.chartIds, [10, 20]);
+});
+
 for (const failFirst of [false, true]) {
   test(`chart saves use the latest committed layout after a ${failFirst ? 'failed' : 'successful'} save`, async () => {
     let finish!: () => void;

@@ -1,11 +1,11 @@
 import { StateCreator } from 'zustand';
 import { DashboardStore } from '../../store';
 import { CommonState } from './initialState';
+import { createDashboardChartSaver } from './dashboardChartSave';
 import { DashboardDetailRequestOwner } from './dashboardDetailRequest';
 import type { IChartItem } from '@/typings';
 import { runDashboardRefresh } from './refreshCurrentDashboard';
 import {
-  createChart,
   createDashboard,
   deleteDashboard,
   getDashboardList,
@@ -15,7 +15,7 @@ import {
 } from '@/service/dashboard';
 import i18n from '@/i18n';
 import { staticMessage } from '@chat2db/ui';
-import { appendLayoutItems, filterSchemaByChartIds } from '@/utils/dashboard';
+import { filterSchemaByChartIds } from '@/utils/dashboard';
 
 export interface CommonAction {
   /** Set up Dashboard list */
@@ -41,7 +41,6 @@ export interface CommonAction {
 }
 
 const dashboardDetailRequestOwner = new DashboardDetailRequestOwner();
-const chartSaves = new Map<number, Promise<void>>();
 
 export const createCommonAction: StateCreator<DashboardStore, [['zustand/devtools', never]], [], CommonAction> = (
   set,
@@ -146,39 +145,21 @@ export const createCommonAction: StateCreator<DashboardStore, [['zustand/devtool
     return dashboardDetailRequestOwner.run(
       id,
       () => getDashboardById({ id }),
-      (dashboard) => set({ currentDashboard: dashboard }),
+      (dashboard, layout) => set({ currentDashboard: layout ? { ...dashboard, ...layout } : dashboard }),
     );
   },
-  createDashboardChart: async (chart) => {
-    const id = get().currentDashboard?.id;
-    if (id == null) return;
-    const chartId = await createChart(chart);
-    // Saving replaces the whole layout. Read it only after the prior save for this dashboard settles.
-    const save = async () => {
-      const current = get().currentDashboard;
-      const owner = current?.id === id ? current : await getDashboardById({ id });
-      const chartIds = owner.chartIds || [];
-      const patch = {
-        id,
-        chartIds: [...chartIds, chartId],
-        schema: appendLayoutItems([chartId], { chartIds, schema: owner.schema || '' }),
-      };
-      await updateDashboard(patch);
+  createDashboardChart: createDashboardChartSaver(
+    () => get().currentDashboard,
+    (patch) => {
+      const { id } = patch;
+      // Keep a pending selection, but do not let its older layout undo a successful save.
+      dashboardDetailRequestOwner.recordSavedLayout(patch);
       set(({ currentDashboard, dashboardList }) => ({
         currentDashboard: currentDashboard?.id === id ? { ...currentDashboard, ...patch } : currentDashboard,
         dashboardList: dashboardList.map((item) => (item.id === id ? { ...item, ...patch } : item)),
       }));
-    };
-    const previous = chartSaves.get(id);
-    const saving = previous ? previous.then(save, save) : save();
-    chartSaves.set(id, saving);
-    try {
-      await saving;
-      return chartId;
-    } finally {
-      if (chartSaves.get(id) === saving) chartSaves.delete(id);
-    }
-  },
+    },
+  ),
   refreshCurrentDashboard: async () => {
     const currentDashboardId = get().currentDashboard?.id;
     // The previous dashboard remains visible while the selected dashboard is loading.
