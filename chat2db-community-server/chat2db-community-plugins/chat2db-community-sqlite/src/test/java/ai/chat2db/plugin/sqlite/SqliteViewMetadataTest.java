@@ -9,13 +9,14 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 class SqliteViewMetadataTest {
 
     @Test
     void viewPreservesRequestedIdentityAlongsideDefinition() {
         Table view = new SqliteMetaData().view(
-            connection("CREATE VIEW v_items AS SELECT * FROM items"), "main", "APP", "v_items");
+            connection(true, "CREATE VIEW v_items AS SELECT * FROM items"), "main", "APP", "v_items");
 
         assertEquals("main", view.getDatabaseName());
         assertEquals("APP", view.getSchemaName());
@@ -23,7 +24,17 @@ class SqliteViewMetadataTest {
         assertEquals("CREATE VIEW v_items AS SELECT * FROM items", view.getDdl());
     }
 
-    private static Connection connection(String definition) {
+    @Test
+    void missingViewKeepsTheEmptyResult() {
+        Table view = new SqliteMetaData().view(connection(false, null), "main", "APP", "missing");
+
+        assertNull(view.getDatabaseName());
+        assertNull(view.getSchemaName());
+        assertNull(view.getName());
+        assertNull(view.getDdl());
+    }
+
+    private static Connection connection(boolean found, String definition) {
         ResultSet resultSet = (ResultSet) Proxy.newProxyInstance(
             SqliteViewMetadataTest.class.getClassLoader(),
             new Class<?>[]{ResultSet.class},
@@ -34,7 +45,7 @@ class SqliteViewMetadataTest {
                 public Object invoke(Object proxy, java.lang.reflect.Method method, Object[] args) {
                     return switch (method.getName()) {
                         case "next" -> {
-                            boolean hasRow = beforeFirst;
+                            boolean hasRow = found && beforeFirst;
                             beforeFirst = false;
                             yield hasRow;
                         }
