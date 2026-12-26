@@ -15,7 +15,7 @@ const dashboard = (id: number, name = `Dashboard ${id}`): IDashboardItem => ({ i
 const page = (data: IDashboardItem[], hasNextPage = false): DashboardPage => ({ data, hasNextPage });
 
 // Run the production Zustand store, replacing network and UI side effects only.
-function createStore(fetchPage: FetchPage) {
+function createStore(fetchPage: FetchPage, services: Partial<typeof import('@/service/dashboard')> = {}) {
   const selectedIds: number[] = [];
   const modules = new Map<string, { exports: unknown }>();
   const load = (filename: string): unknown => {
@@ -35,10 +35,10 @@ function createStore(fetchPage: FetchPage) {
             selectedIds.push(id);
             return dashboard(id);
           },
+          ...services,
         };
       if (name === '@/i18n') return (key: string) => key;
       if (name === '@chat2db/ui') return { staticMessage: { success() {}, error() {} } };
-      if (name === '@/utils/dashboard') return {};
       if (!name.startsWith('.') && !name.startsWith('@/')) return requirePackage(name);
       const resolved = name.startsWith('@/')
         ? path.join(clientRoot, 'src', name.slice(2))
@@ -150,4 +150,162 @@ test('an explicit dashboard route keeps control of its selection', async () => {
   const { store, selectedIds } = createStore(async () => page([dashboard(1)]));
   await store.getState().queryDashboardList(42);
   assert.deepEqual(selectedIds, []);
+});
+
+test('overlapping chart deletions stay removed after switching dashboards', async () => {
+  const complete = new Map<number, () => void>();
+  const writes: IDashboardItem[] = [];
+  let finishFirst!: () => void;
+  const saving = new Promise<boolean>((resolve) => {
+    finishFirst = () => resolve(true);
+  });
+  const { store } = createStore(async () => page([]), {
+    deleteChart: ({ id }) => new Promise<string>((resolve) => complete.set(id, () => resolve('success'))),
+    updateDashboard: async (item) => {
+      writes.push(item);
+      return writes.length === 1 ? saving : true;
+    },
+  });
+  const source = {
+    ...dashboard(1),
+    chartIds: [10, 20, 30],
+    schema: JSON.stringify([{ i: '10' }, { i: '20' }, { i: '30' }]),
+  };
+  const other = dashboard(2);
+  store.setState({ currentDashboard: source, dashboardList: [source, other] });
+  const first = store.getState().deleteChart(10);
+  const second = store.getState().deleteChart(20);
+  store.getState().setCurrentDashboard(other);
+
+  complete.get(20)!();
+  complete.get(10)!();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(writes.length, 1, 'do not let the older save finish after the newer one');
+  assert.deepEqual(writes[0].chartIds, [10, 30]);
+  finishFirst();
+  await Promise.all([first, second]);
+  assert.deepEqual(writes[1].chartIds, [30]);
+  assert.deepEqual(JSON.parse(writes[1].schema!), [{ i: '30' }]);
+  assert.equal(writes[1].id, source.id);
+  assert.deepEqual(store.getState().dashboardList[0].chartIds, [30]);
+  assert.deepEqual(store.getState().currentDashboard, other);
+});
+
+test('a delayed removal keeps charts added to the owner before navigating away', async () => {
+  let finish!: () => void;
+  const writes: IDashboardItem[] = [];
+  const { store } = createStore(async () => page([]), {
+    deleteChart: () => new Promise<string>((resolve) => {
+      finish = () => resolve('success');
+    }),
+    updateDashboard: async (item) => {
+      writes.push(item);
+      return true;
+    },
+  });
+  const original = { ...dashboard(1), chartIds: [10, 20] };
+  const other = dashboard(2);
+  store.setState({ currentDashboard: original, dashboardList: [original, other] });
+  const deletion = store.getState().deleteChart(10);
+  const edited = { ...original, chartIds: [10, 20, 30], schema: '[{"i":"10"},{"i":"20"},{"i":"30"}]' };
+  await store.getState().updateDashboard(edited);
+  store.getState().setCurrentDashboard(other);
+  finish();
+  await deletion;
+  assert.deepEqual(writes[1].chartIds, [20, 30]);
+  assert.equal(writes[1].schema, '[{"i":"20"},{"i":"30"}]');
+  assert.deepEqual(store.getState().currentDashboard, other);
+});
+
+for (const when of ['before', 'during']) {
+  test(`switching dashboards keeps a chart pinned ${when} deletion`, async () => {
+    let finish!: () => void;
+    const cached = { ...dashboard(1), chartIds: [10], schema: '[{"i":"10"}]' };
+    const pinned = { ...cached, chartIds: [10, 20], schema: '[{"i":"10"},{"i":"20","x":6}]' };
+    const other = dashboard(2);
+    const writes: IDashboardItem[] = [];
+    const { store } = createStore(async () => page([cached, other]), {
+      getDashboardById: async () => pinned,
+      deleteChart: () => new Promise<string>((resolve) => {
+        finish = () => resolve('success');
+      }),
+      updateDashboard: async (item) => {
+        writes.push(item);
+        return true;
+      },
+    });
+    await store.getState().queryDashboardList(1);
+    store.getState().setCurrentDashboard(cached);
+    if (when === 'before') await store.getState().refreshCurrentDashboard();
+    const deletion = store.getState().deleteChart(10);
+    if (when === 'during') await store.getState().refreshCurrentDashboard();
+    store.getState().setCurrentDashboard(other);
+    finish();
+    await deletion;
+
+    assert.deepEqual(writes, [{ id: 1, chartIds: [20], schema: '[{"i":"20","x":6}]' }]);
+    assert.deepEqual(store.getState().dashboardList[0].chartIds, [20]);
+    assert.equal(store.getState().currentDashboard, other);
+  });
+}
+
+for (const readFirst of [false, true]) {
+  test(`a refresh cannot restore a deleted chart when it finishes ${readFirst ? 'before' : 'after'} the layout save`, async () => {
+    const owner = { ...dashboard(1), chartIds: [10, 20], schema: '[{"i":"10"},{"i":"20"}]' };
+    let respond!: () => void;
+    let save!: () => void;
+    const { store } = createStore(async () => page([]), {
+      getDashboardById: () => new Promise((resolve) => {
+        respond = () => resolve(owner);
+      }),
+      deleteChart: async () => 'success',
+      updateDashboard: () => new Promise((resolve) => {
+        save = () => resolve(true);
+      }),
+    });
+    store.setState({ currentDashboard: owner, dashboardList: [owner] });
+    const refresh = store.getState().refreshCurrentDashboard();
+    const deletion = store.getState().deleteChart(10);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    if (readFirst) {
+      respond();
+      await refresh;
+    }
+    save();
+    await deletion;
+    if (!readFirst) {
+      respond();
+      await refresh;
+    }
+    assert.deepEqual(store.getState().currentDashboard?.chartIds, [20]);
+    assert.equal(store.getState().dashboardList[0].schema, '[{"i":"20"}]');
+  });
+}
+
+test('failed updates keep the settings open and leave the selected dashboard intact', async () => {
+  const { store } = createStore(async () => page([]), {
+    updateDashboard: async () => {
+      throw new Error('save failed');
+    },
+  });
+  const selected = dashboard(1);
+  store.setState({ currentDashboard: selected, settingDashboard: selected, dashboardList: [selected] });
+  await store.getState().handleConfirmSettingModal(dashboard(1, 'Changed'));
+  assert.deepEqual(store.getState().settingDashboard, selected);
+  assert.deepEqual(store.getState().currentDashboard, selected);
+  await assert.rejects(store.getState().updateDashboard(dashboard(1, 'Retry')), /save failed/);
+});
+
+test('a layout save failure after a successful chart deletion keeps the chart removed', async () => {
+  const { store } = createStore(async () => page([]), {
+    deleteChart: async () => 'success',
+    updateDashboard: async () => {
+      throw new Error('layout failed');
+    },
+  });
+  const selected = { ...dashboard(1), chartIds: [10, 20], schema: '[{"i":"10"},{"i":"20"}]' };
+  store.setState({ currentDashboard: selected, dashboardList: [selected] });
+  await assert.rejects(store.getState().deleteChart(10), /layout failed/);
+  assert.deepEqual(store.getState().currentDashboard?.chartIds, [20]);
+  assert.equal(store.getState().dashboardList[0].schema, '[{"i":"20"}]');
 });

@@ -1,6 +1,10 @@
+import { createDashboardChartDeleter, resolveDashboardMutationState } from './dashboardMutation';
 import { StateCreator } from 'zustand';
 import { DashboardStore } from '../../store';
 import { CommonState } from './initialState';
+import { createDashboardChartSaver } from './dashboardChartSave';
+import { DashboardDetailRequestOwner } from './dashboardDetailRequest';
+import type { IChartItem } from '@/typings';
 import { runDashboardRefresh } from './refreshCurrentDashboard';
 import {
   createDashboard,
@@ -12,7 +16,6 @@ import {
 } from '@/service/dashboard';
 import i18n from '@/i18n';
 import { staticMessage } from '@chat2db/ui';
-import { filterSchemaByChartIds } from '@/utils/dashboard';
 
 export interface CommonAction {
   /** Set up Dashboard list */
@@ -22,7 +25,7 @@ export interface CommonAction {
   /** Set the current Dashboard */
   setCurrentDashboard: (dashboard: CommonState['currentDashboard']) => void;
   /** Update current Dashboard */
-  updateDashboard: (dashboard: CommonState['currentDashboard']) => void;
+  updateDashboard: (dashboard: CommonState['currentDashboard']) => Promise<void>;
   /** Create Dashboard */
   createDashboard: (dashboard: CommonState['currentDashboard']) => void;
   /** Delete Dashboard */
@@ -32,9 +35,12 @@ export interface CommonAction {
   // Change the layout of the dashboard
   updateDashboardLayout: (layout: any) => void;
   getDashboardById: (id: number) => Promise<void>;
+  createDashboardChart: (chart: IChartItem) => Promise<number | undefined>;
   // Refresh the current report details page
   refreshCurrentDashboard: () => Promise<boolean>;
 }
+
+const dashboardDetailRequestOwner = new DashboardDetailRequestOwner();
 
 export const createCommonAction: StateCreator<DashboardStore, [['zustand/devtools', never]], [], CommonAction> = (
   set,
@@ -50,6 +56,7 @@ export const createCommonAction: StateCreator<DashboardStore, [['zustand/devtool
       const id = await createDashboard(dashboard);
       get().setSettingDashboard(undefined);
       const newDashboard = { ...dashboard, id };
+      dashboardDetailRequestOwner.invalidate();
       set({
         dashboardList: [newDashboard, ...get().dashboardList],
         currentDashboard: newDashboard,
@@ -80,20 +87,13 @@ export const createCommonAction: StateCreator<DashboardStore, [['zustand/devtool
     }
   },
   setCurrentDashboard: async (dashboard) => {
+    dashboardDetailRequestOwner.invalidate();
     set({ currentDashboard: dashboard });
   },
-  updateDashboard: (dashboard) => {
+  updateDashboard: async (dashboard) => {
     if (!dashboard) return;
-    updateDashboard(dashboard).then(() => {
-      set({
-        currentDashboard: {
-          ...(get().currentDashboard || {}),
-          ...dashboard,
-        },
-        dashboardList: get().dashboardList.map((item) => (item.id === dashboard.id ? dashboard : item)),
-      });
-      get().setSettingDashboard(undefined);
-    });
+    await updateDashboard(dashboard);
+    set(resolveDashboardMutationState(get().currentDashboard, get().dashboardList, dashboard));
   },
   deleteDashboard: async (id) => {
     return deleteDashboard({ id }).then(() => {
@@ -110,35 +110,57 @@ export const createCommonAction: StateCreator<DashboardStore, [['zustand/devtool
     });
   },
   updateDashboardLayout: (layout) => {
-    const currentDashboard: any = get().currentDashboard || {};
-    // set({ currentDashboard: { ...currentDashboard, schema: JSON.stringify(layout) } });
-    get().updateDashboard({ ...currentDashboard, schema: JSON.stringify(layout) });
+    const id = get().currentDashboard?.id;
+    if (id == null) return;
+    get()
+      .updateDashboard({ id, schema: JSON.stringify(layout) })
+      .catch(() => undefined);
   },
-  deleteChart: (id) => {
-    return deleteChart({ id }).then(() => {
-      if (!get().currentDashboard?.id) return;
-      const newChartIds = get().currentDashboard?.chartIds?.filter((t) => t !== id);
-      const newDashboardDetail: any = {
-        ...get().currentDashboard,
-        chartIds: newChartIds,
-        schema: filterSchemaByChartIds(newChartIds, get().currentDashboard?.schema),
-      };
-      set({ currentDashboard: newDashboardDetail });
-      get().updateDashboard(newDashboardDetail);
-    });
-  },
+  deleteChart: createDashboardChartDeleter({
+    current: () => get().currentDashboard,
+    lookup: (id) => get().dashboardList.find((item) => item.id === id),
+    remove: (id) => deleteChart({ id }),
+    publish: (patch) => {
+      dashboardDetailRequestOwner.recordSavedLayout(patch);
+      set(resolveDashboardMutationState(get().currentDashboard, get().dashboardList, patch));
+    },
+    save: updateDashboard,
+  }),
   getDashboardById: (id) => {
     // This is not possible on the desktop
     // if (!checkIsSharePage()) {
     //   history.pushState(null, '', `/dashboard/${id}`);
     // }
     // set({ currentDashboard: null });
-    return getDashboardById({ id }).then((res) => {
-      set({ currentDashboard: res });
-    });
+    return dashboardDetailRequestOwner.run(
+      id,
+      () => getDashboardById({ id }),
+      (dashboard, layout) => {
+        const detail = layout ? { ...dashboard, ...layout } : dashboard;
+        set(({ dashboardList }) => ({
+          currentDashboard: detail,
+          dashboardList: dashboardList.map((item) => (item.id === id ? detail : item)),
+        }));
+      },
+    );
   },
-  refreshCurrentDashboard: () => {
+  createDashboardChart: createDashboardChartSaver(
+    () => get().currentDashboard,
+    (patch) => {
+      const { id } = patch;
+      // Keep a pending selection, but do not let its older layout undo a successful save.
+      dashboardDetailRequestOwner.recordSavedLayout(patch);
+      set(({ currentDashboard, dashboardList }) => ({
+        currentDashboard: currentDashboard?.id === id ? { ...currentDashboard, ...patch } : currentDashboard,
+        dashboardList: dashboardList.map((item) => (item.id === id ? { ...item, ...patch } : item)),
+      }));
+    },
+  ),
+  refreshCurrentDashboard: async () => {
     const currentDashboardId = get().currentDashboard?.id;
+    // The previous dashboard remains visible while the selected dashboard is loading.
+    const pendingId = dashboardDetailRequestOwner.pendingId;
+    if (pendingId != null && pendingId !== currentDashboardId) return false;
     return runDashboardRefresh(currentDashboardId, (dashboardId) => get().getDashboardById(dashboardId));
   },
 });
