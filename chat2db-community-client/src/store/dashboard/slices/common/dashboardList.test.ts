@@ -75,6 +75,24 @@ test('creating a dashboard keeps it selected when a previous detail load finishe
   assert.deepEqual(store.getState().dashboardList, [dashboard(2, 'New')]);
 });
 
+test('initial detail failure allows a retry and explicit refresh still reports errors', async () => {
+  let attempts = 0;
+  const { store } = createStore(async () => page([dashboard(1)]), {
+    getDashboardById: async ({ id }) => {
+      attempts += 1;
+      if (attempts !== 2) throw new Error('offline');
+      return dashboard(id);
+    },
+  });
+  await store.getState().queryDashboardList();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(store.getState().currentDashboard, null);
+  assert.equal(store.getState().dashboardListStatus, 'success');
+  await store.getState().getDashboardById(1);
+  assert.equal(store.getState().currentDashboard?.id, 1);
+  await assert.rejects(store.getState().refreshCurrentDashboard(), /offline/);
+});
+
 test('concurrent list entry points request each page only once', async () => {
   let resolve!: (value: DashboardPage) => void;
   const pending = new Promise<DashboardPage>((done) => {

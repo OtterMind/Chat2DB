@@ -1,4 +1,4 @@
-import { FC, useEffect, useState } from 'react';
+import { FC, useEffect, useRef, useState } from 'react';
 import { useStyles } from './style';
 import { EmptyImage, IconButton, Empty } from '@chat2db/ui';
 import i18n from '@/i18n';
@@ -47,6 +47,7 @@ const DashboardMenuList: FC<DashboardMenuListProps> = (props) => {
 
   // Optimistically highlight the item immediately without waiting for the API.
   const [selectedId, setSelectedId] = useState<number | undefined>(currentDashboard?.id);
+  const selectionRequest = useRef(0);
   const [scrollContainer, setScrollContainer] = useState<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -96,7 +97,12 @@ const DashboardMenuList: FC<DashboardMenuListProps> = (props) => {
                     onClick={() => {
                       if (t.id != null && t.id !== selectedId) {
                         setSelectedId(t.id);
-                        getDashboardById(t.id);
+                        const request = ++selectionRequest.current;
+                        getDashboardById(t.id).catch(() => {
+                          if (request === selectionRequest.current) {
+                            setSelectedId(useDashboardStore.getState().currentDashboard?.id);
+                          }
+                        });
                       }
                       onSelect?.();
                     }}

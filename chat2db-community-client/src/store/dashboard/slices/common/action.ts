@@ -77,7 +77,9 @@ export const createCommonAction: StateCreator<DashboardStore, [['zustand/devtool
 
       const { currentDashboard } = get();
       if (!currentDashboard && !dashboardId && res.data?.[0]?.id) {
-        get().getDashboardById(res.data?.[0]?.id);
+        get()
+          .getDashboardById(res.data[0].id)
+          .catch(() => undefined);
       }
     } catch {
       set({ dashboardListStatus: 'error' });
