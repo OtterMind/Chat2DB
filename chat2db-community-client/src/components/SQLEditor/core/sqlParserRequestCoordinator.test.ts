@@ -461,6 +461,22 @@ async function testSameLineExecutionTargets() {
   assert.deepEqual(adjusted.map((item) => item.sqlStartColNum), [1, 31, 41, 50]);
   assert.deepEqual(helpers.alignSqlStatementColumns(prefixSql, adjusted), adjusted);
 
+  // A comment can match the raw column exactly; the next statement disambiguates the parser's units.
+  const commentSql = "SELECT '😀😀😀😀😀😀😀😀😀😀';/*SELECT 1*/SELECT 1;SELECT 2;";
+  const withComment = [
+    prefixStatements[0],
+    { ...second, sql: 'SELECT 1', sqlStartColNum: 33, sqlEndColNum: 41 },
+    { ...second, sql: 'SELECT 2', sqlStartColNum: 42, sqlEndColNum: 50 },
+  ] as SqlStatement[];
+  const projected = helpers.alignSqlStatementColumns(commentSql, withComment);
+  const lastDigit = { lineNumber: 1, column: 50 };
+  assert.equal(findNearestSQL(lastDigit, projected)?.sql, 'SELECT 1');
+  assert.equal(findSqlStatement(lastDigit, projected)?.sql, 'SELECT 1');
+  assert.deepEqual(projected.map((item) => item.sqlStartColNum), [1, 43, 52]);
+  assert.deepEqual(helpers.alignSqlStatementColumns(commentSql, projected), projected);
+  const ambiguous = helpers.alignSqlStatementColumns(commentSql.slice(0, 51), withComment.slice(0, 2));
+  assert.equal(findNearestSQL(lastDigit, ambiguous), null, 'never guess when both coordinate systems match');
+
   const selected = createSqlExecutionTargetSnapshot('SELECT 2', cursor);
   const executions: string[] = [];
   await runAfterCommittedSqlParser(

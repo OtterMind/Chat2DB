@@ -104,28 +104,39 @@ export function alignSqlStatementColumns(sql: string, statements: SqlStatement[]
     columns.set(row, offsets);
   });
 
-  let previousEnd = 0;
-  return statements.map((statement) => {
+  // One parser response uses one coordinate system. A comment can contain the very same SQL,
+  // so don't choose between two matching positions until all statements have been checked.
+  let utf16 = true;
+  let codePoints = true;
+  let ambiguous = false;
+  const matches = statements.map((statement) => {
     const row = statement.sqlStartRowNum - 1;
     const endRow = statement.sqlEndRowNum - 1;
-    if (!columns.has(row) && !columns.has(endRow)) return statement;
+    if (!columns.has(row) && !columns.has(endRow)) return;
     const start = statement.sqlStartColNum - 1;
-    if (!statement.sql || !lines[row] || start < 0 || start >= lines[row].length) return statement;
+    if (!statement.sql || !lines[row] || start < 0 || start >= lines[row].length) return;
     const comment = statement.comment ? '-- ' + statement.comment + '\n' : '';
     const text = (comment && statement.sql.startsWith(comment) ? statement.sql.slice(comment.length) : statement.sql)
       .replace(/\r\n/g, '\n');
-    // A repeated SQL prefix inside an earlier statement is not a second match.
-    const offset = [start, columns.get(row)?.[start]].find(
-      (candidate) =>
-        candidate !== undefined &&
-        lineStarts[row] + candidate >= previousEnd &&
-        source.startsWith(text, lineStarts[row] + candidate),
-    );
-    if (offset === undefined) return statement;
+    const converted = columns.has(row) ? columns.get(row)?.[start] : start;
+    const rawMatch = source.startsWith(text, lineStarts[row] + start);
+    const convertedMatch = converted !== undefined && source.startsWith(text, lineStarts[row] + converted);
+    if (!rawMatch && !convertedMatch) return;
+    utf16 &&= rawMatch;
+    codePoints &&= convertedMatch;
+    if (rawMatch && convertedMatch && start !== converted) ambiguous = true;
+    return { row, endRow, start, converted, length: text.length };
+  });
+  if ((!utf16 && !codePoints) || (utf16 && codePoints && ambiguous)) return [];
+
+  return statements.map((statement, index) => {
+    const match = matches[index];
+    if (!match) return statement;
+    const { row, endRow, start, converted, length } = match;
+    const offset = utf16 ? start : converted!;
     // The final token's length may already be in UTF-16, so derive the end from the match.
-    const end = lineStarts[row] + offset + text.length - lineStarts[endRow];
+    const end = lineStarts[row] + offset + length - lineStarts[endRow];
     if (end < 0 || end > lines[endRow]?.length || !Number.isFinite(end)) return statement;
-    previousEnd = lineStarts[endRow] + end;
     if (offset === start && end + 1 === statement.sqlEndColNum) return statement;
     return { ...statement, sqlStartColNum: offset + 1, sqlEndColNum: end + 1 };
   });
