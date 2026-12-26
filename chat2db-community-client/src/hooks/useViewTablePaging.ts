@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useRef } from 'react';
 import type { IExecuteSqlParams, IManageResultData } from '@/typings';
 import type { SqlExecutionEvent } from '@/service/sqlExecutionStream';
 import useSqlExecutor from './useSqlExecutor';
@@ -15,10 +15,11 @@ export default function useViewTablePaging() {
   const paramsRef = useRef<IExecuteSqlParams>();
   const confirmedResultRef = useRef<IManageResultData>();
   const pagingStateRef = useRef<ViewTablePagingState>();
-  const [resultData, setResultData] = useState<ViewTablePagingState['result']>();
+  const completedResultRef = useRef<IManageResultData>();
 
   const handleRequestStart = useCallback((requestSequence: number) => {
     requestSequenceRef.current = requestSequence;
+    completedResultRef.current = undefined;
     if (paramsRef.current) {
       pagingStateRef.current = createViewTablePagingState(
         requestSequence,
@@ -36,7 +37,7 @@ export default function useViewTablePaging() {
     const transition = reduceViewTablePagingEvent(pagingStateRef.current, event, requestSequence);
     pagingStateRef.current = transition.state;
     if (transition.completedResult) {
-      setResultData(transition.completedResult);
+      completedResultRef.current = transition.completedResult;
     }
   }, []);
 
@@ -61,17 +62,13 @@ export default function useViewTablePaging() {
         if (responseError) {
           throw new Error(responseError);
         }
-        if (normalizedData.length) {
-          setResultData(normalizedData[0]);
-        }
-        return data;
+        return normalizedData[0] ?? (streamState?.params === params ? completedResultRef.current : undefined);
       });
     },
     [executeSQL],
   );
 
   return {
-    resultData,
     executing,
     executePage,
     stopExecuteSQL,
