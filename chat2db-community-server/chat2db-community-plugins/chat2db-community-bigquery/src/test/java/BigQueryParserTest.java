@@ -415,11 +415,12 @@ class BigQueryParserTest {
     }
 
     @Test
-    void recognizesBeginAsALabelAndAsABlockAfterAQuotedLabel() {
-        for (String label : List.of("begin", "`foo.bar`")) {
-            String block = label + ": BEGIN SELECT 1; END " + label;
-            Assertions.assertEquals(List.of(block, "SELECT 2"),
-                    sqlOf(parser.parserSqlScript(block + "; SELECT 2;")));
+    void distinguishesLabelsFromScriptKeywords() {
+        for (String label : List.of("begin", "`foo.bar`", "until", "exception", "loop", "while", "repeat")) {
+            String block = label + " /* label */ : BEGIN SELECT 1; SELECT 2; END " + label;
+            String nested = "BEGIN " + label + ": BEGIN SELECT 1; END; SELECT 2; END";
+            Assertions.assertEquals(List.of(block, nested, "SELECT 3"),
+                    sqlOf(parser.parserSqlScript(block + "; " + nested + "; SELECT 3;")), label);
         }
     }
 
