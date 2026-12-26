@@ -1,5 +1,7 @@
+import type { SqlExecutionTargetSnapshot } from './sqlExecutionTargetSnapshot';
+
 export type SqlParserRequestScope = symbol;
-export type SqlParserRequestStatus = 'committed' | 'stale';
+export type SqlParserRequestStatus = 'committed' | 'stale' | 'too-large';
 
 export const isCommittedSqlParserRequest = (status: SqlParserRequestStatus) => status === 'committed';
 
@@ -15,13 +17,19 @@ export async function runAfterCommittedSqlParser(
   return true;
 }
 
-export async function runAfterCommittedSqlParserWithSnapshot<T>(
-  capture: () => T,
+export async function runAfterCommittedSqlParserWithSnapshot(
+  capture: () => SqlExecutionTargetSnapshot,
   parse: () => Promise<SqlParserRequestStatus>,
-  execute: (snapshot: T) => void | Promise<void>,
+  execute: (snapshot: SqlExecutionTargetSnapshot) => void | Promise<void>,
 ): Promise<boolean> {
   const snapshot = capture();
-  return runAfterCommittedSqlParser(parse, () => execute(snapshot));
+  const status = await parse();
+  // An explicit selection is self-contained. Cursor execution still needs fresh statements.
+  if (status !== 'committed' && !(status === 'too-large' && snapshot.selectedSql.trim())) {
+    return false;
+  }
+  await execute(snapshot);
+  return true;
 }
 
 export interface SqlParserRequestContext {
@@ -66,6 +74,9 @@ export class SqlParserRequestCoordinator {
     }
     const generation = this.generation + 1;
     this.generation = generation;
+    if (context.sql.length >= 50_000) {
+      return 'too-large';
+    }
     let result: T;
     try {
       result = await request();

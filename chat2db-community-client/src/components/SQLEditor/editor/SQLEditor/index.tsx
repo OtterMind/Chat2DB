@@ -458,12 +458,6 @@ const SQLEditor = forwardRef<SQLEditorRef, SQLEditorProps>(
         return 'stale';
       }
 
-      // Skip parsing SQL statements longer than 50,000 characters.
-      if (sql.length >= 50000) {
-        invalidateSqlParserRequestWork();
-        return 'stale';
-      }
-
       if (isQuick) {
         handleSQLParser.cancel();
       }

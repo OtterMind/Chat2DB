@@ -302,6 +302,59 @@ async function testDeferredExecutionUsesTriggerTimeSelectionAndCursor() {
   });
 }
 
+async function testExplicitSelectionWhenDocumentExceedsParserLimit() {
+  const coordinator = new SqlParserRequestCoordinator();
+  const scope = coordinator.createScope();
+  const selection = 'select 1';
+  const parseSizes: number[] = [];
+  const executions: string[] = [];
+  const run = (size: number, selectedSql: string, currentDatabase = 'db-a') => {
+    const request = context(scope, { sql: selection.padEnd(size) });
+    return runAfterCommittedSqlParserWithSnapshot(
+      () => createSqlExecutionTargetSnapshot(selectedSql, { lineNumber: 1, column: 1 }),
+      () =>
+        coordinator.run(
+          request,
+          () => ({ ...request, databaseKey: currentDatabase }),
+          async () => {
+            parseSizes.push(size);
+          },
+          () => undefined,
+        ),
+      (snapshot) => {
+        executions.push(resolveSqlExecutionTarget(snapshot, () => assert.fail('no stale cursor SQL')).sql);
+      },
+    );
+  };
+
+  assert.equal(await run(49_999, selection), true);
+  const previous = deferred<void>();
+  const oldRequest = coordinator.run(
+    context(scope),
+    () => context(scope),
+    () => previous.promise,
+    () => assert.fail('skipping large SQL must invalidate previous requests'),
+  );
+  assert.equal(await run(50_000, selection), true);
+  previous.resolve();
+  assert.equal(await oldRequest, 'stale');
+  assert.equal(await run(50_001, selection), true);
+  assert.equal(await run(50_000, ''), false);
+  assert.equal(await run(50_000, '   '), false);
+  assert.equal(await run(50_000, selection, 'db-b'), false);
+  assert.equal(
+    await runAfterCommittedSqlParser(
+      async () => 'too-large',
+      () => assert.fail('gutter execution must never fall back to stale parser state'),
+    ),
+    false,
+  );
+  coordinator.dispose();
+  assert.equal(await run(50_000, selection), false);
+  assert.deepEqual(parseSizes, [49_999]);
+  assert.deepEqual(executions, [selection, selection, selection]);
+}
+
 function testProductionExecutionPathsUseCommittedParserState() {
   const editorSource = readFileSync('src/components/SQLEditor/editor/SQLEditor/index.tsx', 'utf8');
   const operationSource = readFileSync(
@@ -391,6 +444,7 @@ void Promise.all([
   testStaleQuickParseCannotExecuteSharedStatement(),
   testToolbarCannotExecuteStatementAfterEditorInvalidation(),
   testDeferredExecutionUsesTriggerTimeSelectionAndCursor(),
+  testExplicitSelectionWhenDocumentExceedsParserLimit(),
   testProductionExecutionPathsUseCommittedParserState(),
 ])
   .then(() => console.log('SQL parser request coordinator tests passed'))
