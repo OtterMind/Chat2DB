@@ -30,6 +30,7 @@ import { useAIStore } from '@/store/ai';
 import { useTreeStore } from '@/store/tree';
 import { useGlobalStore } from '@/store/global';
 import { useWorkspaceStore } from '@/store/workspace';
+import { handleConsoleCreation } from '@/store/workspace/utils/createConsoleRequest';
 import { WorkspaceTabType } from '@/constants/workspace';
 import { OperationColumn } from '@/constants/tree';
 import { compatibleDataBaseName } from '@/utils/database';
@@ -1792,7 +1793,7 @@ export default function AI({ variant = 'page', onTableClick, onPinSql, onSession
       }
 
       // Create a console and switch to the workspace by default.
-      useWorkspaceStore.getState().createConsole({
+      const creation = useWorkspaceStore.getState().createConsole({
         dataSourceId,
         dataSourceName,
         databaseType,
@@ -1806,9 +1807,12 @@ export default function AI({ variant = 'page', onTableClick, onPinSql, onSession
         ddl: sql,
       });
 
-      if (!isPanel) {
-        useGlobalStore.getState().setMainPageActiveTab({ page: 'workspace' });
-      }
+      void handleConsoleCreation(creation, () => {
+        const store = useGlobalStore.getState();
+        if (!isPanel && (store.mainPageActiveTab || 'stream') === page) {
+          store.setMainPageActiveTab({ page: 'workspace' });
+        }
+      });
     },
     [isPanel, onPinSql],
   );

@@ -49,6 +49,7 @@ import LocalFileTabContent from './LocalFileTabContent';
 
 // ---- store -----
 import { useWorkspaceStore } from '@/store/workspace';
+import { handleConsoleCreation } from '@/store/workspace/utils/createConsoleRequest';
 import { useGlobalStore } from '@/store/global';
 import { getPersistableActiveConsoleId } from '@/store/workspace/utils/workspaceTabPersistence';
 import { isWorkspaceResultInspectorCode } from '@/store/workspace/utils/resultInspector';
@@ -1137,7 +1138,7 @@ const WorkspaceTabs = memo(() => {
 
     if (zoerBoundInfo) {
       const param: any = zoerBoundInfo;
-      createConsole(param).then(appendNewConsoleToActivePane);
+      void handleConsoleCreation(createConsole(param), appendNewConsoleToActivePane);
       return;
     }
     if (currentTreeNode?.extraParams?.dataSourceId) {
@@ -1150,7 +1151,7 @@ const WorkspaceTabs = memo(() => {
         databaseName: currentTreeNode.extraParams.databaseName,
         schemaName: currentTreeNode.extraParams.schemaName,
       };
-      createConsole(param).then(appendNewConsoleToActivePane);
+      void handleConsoleCreation(createConsole(param), appendNewConsoleToActivePane);
     } else if (dataSourceList?.[0]?.extraParams) {
       const param: any = {
         dataSourceId: dataSourceList[0].extraParams.dataSourceId,
@@ -1159,7 +1160,7 @@ const WorkspaceTabs = memo(() => {
         environment: dataSourceList[0].extraParams.environment,
         databaseType: dataSourceList[0].extraParams.databaseType,
       };
-      createConsole(param).then(appendNewConsoleToActivePane);
+      void handleConsoleCreation(createConsole(param), appendNewConsoleToActivePane);
     }
   };
 
@@ -1864,7 +1865,7 @@ const WorkspaceTabs = memo(() => {
           databaseName={uniqueData.databaseName}
           schemaName={uniqueData.schemaName}
           onInspectConnection={({ connectionId, sql }) => {
-            createConsole({
+            const creation = createConsole({
               name: i18n('workspace.ops.sessionThreadTitle', connectionId),
               ddl: sql,
               dataSourceId: uniqueData.dataSourceId!,
@@ -1874,7 +1875,8 @@ const WorkspaceTabs = memo(() => {
               databaseType: uniqueData.databaseType!,
               databaseName: uniqueData.databaseName,
               schemaName: uniqueData.schemaName,
-            }).then((consoleId) => appendNewConsoleToPane(consoleId));
+            });
+            void handleConsoleCreation(creation, (consoleId) => appendNewConsoleToPane(consoleId));
           }}
         />
       </div>
