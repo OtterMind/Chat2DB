@@ -94,6 +94,11 @@ const getLargeCellValue = createRequest<ILargeCellValueRequest, ILargeCellChunk>
   errorLevel: 'toast',
 });
 
+const releaseLargeCellValues = createRequest<{ largeValueIds: string[] }, void>('/api/rdb/cell/release', {
+  method: 'post',
+  errorLevel: false,
+});
+
 const downloadLargeCellValue = createRequest<ILargeCellDownloadRequest, string>('/api/rdb/cell/download_path', {
   method: 'post',
   errorLevel: 'toast',
@@ -450,7 +455,7 @@ export interface IImportPreview {
     dataType: string;
     nullable: boolean;
     autoIncrement: boolean;
-    defaultValue: string | null;
+    defaultValue?: string | null;
     comment: string | null;
   }[];
   suggestedMapping: { sourceColumn: string; targetColumn: string }[];
@@ -503,6 +508,8 @@ const executeImportWithMapping = createRequest<
     excelOptions?: IExcelOptions;
     jsonOptions?: IJsonOptions;
     mode?: import('@/typings/importExport').ImportExecutionMode;
+    duplicatePolicy?: import('@/typings/importExport').ImportDuplicatePolicy;
+    failurePolicy?: import('@/typings/importExport').ImportFailurePolicy;
   },
   IImportTaskSubmitResult
 >('/api/rdb/import_preview/execute', { method: 'post' });
@@ -578,6 +585,7 @@ export default {
   copyTable,
   prepareCopyTable,
   downloadLargeCellValue,
+  releaseLargeCellValues,
   getLargeCellValue,
   truncateTable,
   getCreateSchemaSql,
