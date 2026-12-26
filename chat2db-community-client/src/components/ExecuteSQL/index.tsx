@@ -47,11 +47,14 @@ const ExecuteSQL = forwardRef((props: IProps, ref) => {
     setExecuteSqlResult(initError);
   }, []);
 
-  const handleFormatSql = () => {
-    const sql = monacoEditorRef.current?.getAllContent() || '';
-    formatSql(sql, databaseType).then((res) => {
-      monacoEditorRef.current?.setValue(res || '', 'cover');
-    });
+  const handleFormatSql = async () => {
+    const editor = monacoEditorRef.current;
+    if (!editor) return;
+    const sql = editor.getAllContent();
+    const formatted = await formatSql(sql, databaseType);
+    if (formatted !== undefined && editor === monacoEditorRef.current && editor.getAllContent() === sql) {
+      editor.setValue(formatted, 'cover');
+    }
   };
 
   useImperativeHandle(ref, () => ({

@@ -7,15 +7,16 @@ export interface SqlFormatRequest {
 
 export type SqlFormatRequester = (request: SqlFormatRequest) => Promise<string>;
 
-export function formatSqlWithRequester(
+export async function formatSqlWithRequester(
   requester: SqlFormatRequester,
   sql: string,
   dbType?: DatabaseTypeCode,
-): Promise<string> {
-  return Promise.resolve()
-    .then(() => requester({ sql, dbType }))
-    .catch((error) => {
-      console.error('Server-side SQL formatting error:', error);
-      return sql;
-    });
+): Promise<string | undefined> {
+  try {
+    const formatted = await requester({ sql, dbType });
+    return formatted?.trim() ? formatted : undefined;
+  } catch {
+    // The request layer reports the error. No replacement should reach the editor.
+    return undefined;
+  }
 }

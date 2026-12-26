@@ -43,32 +43,38 @@ const testSuccessfulFormattingUsesRequester = async () => {
   assert.deepEqual(capturedRequest, { sql: 'select 1', dbType: MYSQL });
 };
 
-const testRejectedFormattingFallsBackWithoutRemainingPending = async () => {
+const testRejectedFormattingSettlesWithoutReplacingNewInput = async () => {
   const request = deferred<string>();
   const originalSql = 'select * from unfinished_query';
   const formatted = formatSqlWithRequester(() => request.promise, originalSql, POSTGRESQL);
+  let editorText = 'select * from completed_query';
+  void formatted.then((value) => {
+    if (value !== undefined) editorText = value;
+  });
 
   request.reject(new Error('format service unavailable'));
 
   assert.deepEqual(await settlementWithinTurn(formatted), {
     status: 'resolved',
-    value: originalSql,
+    value: undefined,
   });
+  assert.equal(editorText, 'select * from completed_query');
 };
 
-const testSynchronousRequesterFailureFallsBack = async () => {
+const testSynchronousRequesterFailureLeavesEditorUntouched = async () => {
   const originalSql = 'select * from synchronous_failure';
   const formatted = formatSqlWithRequester(() => {
     throw new Error('request setup failed');
   }, originalSql, MYSQL);
 
-  assert.equal(await formatted, originalSql);
+  assert.equal(await formatted, undefined);
 };
 
 const main = async () => {
   await testSuccessfulFormattingUsesRequester();
-  await testRejectedFormattingFallsBackWithoutRemainingPending();
-  await testSynchronousRequesterFailureFallsBack();
+  await testRejectedFormattingSettlesWithoutReplacingNewInput();
+  await testSynchronousRequesterFailureLeavesEditorUntouched();
+  assert.equal(await formatSqlWithRequester(async () => '   ', 'select 1'), undefined);
   console.log('SQL format request tests passed');
 };
 
