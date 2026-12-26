@@ -49,11 +49,19 @@ const ExecuteSQL = forwardRef((props: IProps, ref) => {
 
   const handleFormatSql = async () => {
     const editor = monacoEditorRef.current;
-    if (!editor) return;
+    const model = editor?.getModel();
+    if (!editor || !model) return;
+    const version = model.getVersionId();
     const sql = editor.getAllContent();
     const formatted = await formatSql(sql, databaseType);
-    if (formatted !== undefined && editor === monacoEditorRef.current && editor.getAllContent() === sql) {
-      editor.setValue(formatted, 'cover');
+    const current = monacoEditorRef.current;
+    if (
+      formatted !== undefined &&
+      current?.getModel() === model &&
+      model.getVersionId() === version &&
+      current.getAllContent() === sql
+    ) {
+      current.setValue(formatted, 'cover');
     }
   };
 
