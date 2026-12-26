@@ -1,97 +1,68 @@
-export interface MentionTableRequestContext {
-  dataSourceId?: string | number | null;
-  databaseName?: string | null;
-  schemaName?: string | null;
-}
+import { ErrorCode } from '@/constants/request';
+import type { IGetTableListParams } from '@/service/sql';
+import type { PageType } from '@/store/ai/slices/cascader/initialState';
+import type { IDBContextInfo, ITable } from '@/typings';
 
-export interface MentionTableRequestOwner<TPage extends string> {
-  generation: number;
-  page: TPage;
-  contextKey: string;
-  searchKey: string;
-}
+type LoadObjects = (params: IGetTableListParams) => Promise<{ data: { name: string }[] }>;
 
-export type MentionSuggestionDecision = 'wait' | 'open' | 'close' | 'ignore';
+export function createMentionTableRequests(
+  page: PageType,
+  context: IDBContextInfo | null,
+  services: { getTableList: LoadObjects; getViewList: LoadObjects },
+  setTables: (tables: ITable[]) => void,
+  clearContext: (page: PageType) => void,
+) {
+  let generation = 0;
+  let cached: ITable[] = [];
 
-export class MentionSuggestionResolution {
-  private tableResolved: boolean;
+  // Invalidate in-flight work now, before the debounced callback starts.
+  function begin(searchKey: string) {
+    const request = ++generation;
+    return async () => {
+      if (request !== generation || !context?.dataSourceId) return;
+      if (!searchKey && cached.length) {
+        setTables(cached);
+        return;
+      }
+      const params = {
+        dataSourceId: context.dataSourceId,
+        databaseName: context.databaseName,
+        schemaName: context.schemaName,
+        pageNo: 1,
+        pageSize: 1000,
+        searchKey,
+      };
+      let tables;
+      let views;
+      try {
+        tables = await services.getTableList(params);
+        if (request !== generation) return;
+        views = await services.getViewList(params);
+      } catch (error) {
+        if (request !== generation) return;
+        const code = (error as { errorCode?: string } | null)?.errorCode;
+        if (code === 'QUERY_DATASOURCE_ERROR' || code === ErrorCode.NeedLoggedIn) {
+          cached = [];
+          setTables([]);
+          clearContext(page);
+        }
+        return;
+      }
+      if (request !== generation) return;
 
-  private tableHasCandidates = false;
-
-  private knowledgeResolved = false;
-
-  private knowledgeHasCandidates = false;
-
-  private decisionIssued = false;
-
-  constructor(expectTableResult: boolean) {
-    this.tableResolved = !expectTableResult;
-  }
-
-  resolveTable(hasCandidates: boolean): MentionSuggestionDecision {
-    this.tableResolved = true;
-    this.tableHasCandidates = hasCandidates;
-    return this.resolve();
-  }
-
-  resolveKnowledge(hasCandidates: boolean): MentionSuggestionDecision {
-    this.knowledgeResolved = true;
-    this.knowledgeHasCandidates = hasCandidates;
-    return this.resolve();
-  }
-
-  private resolve(): MentionSuggestionDecision {
-    if (this.decisionIssued) {
-      return 'ignore';
-    }
-    if (this.tableHasCandidates || this.knowledgeHasCandidates) {
-      this.decisionIssued = true;
-      return 'open';
-    }
-    if (this.tableResolved && this.knowledgeResolved) {
-      this.decisionIssued = true;
-      return 'close';
-    }
-    return 'wait';
-  }
-}
-
-export class MentionTableRequestCoordinator<TPage extends string> {
-  private generation = 0;
-
-  private currentOwner: MentionTableRequestOwner<TPage> | null = null;
-
-  beginRequest(
-    page: TPage,
-    context: MentionTableRequestContext,
-    searchKey: string,
-  ): MentionTableRequestOwner<TPage> {
-    this.generation += 1;
-    const owner = {
-      generation: this.generation,
-      page,
-      contextKey: JSON.stringify([context.dataSourceId, context.databaseName, context.schemaName]),
-      searchKey,
+      const list = [
+        ...(tables.data || []).map((item) => ({ ...item, tableType: 'TABLE' as const })),
+        ...(views.data || []).map((item) => ({ ...item, tableType: 'VIEW' as const })),
+      ];
+      if (!searchKey) cached = list;
+      setTables(list);
     };
-    this.currentOwner = owner;
-    return owner;
   }
 
-  invalidate(): void {
-    this.generation += 1;
-    this.currentOwner = null;
-  }
-
-  isCurrent(owner: MentionTableRequestOwner<TPage>): boolean {
-    return (
-      this.currentOwner?.generation === owner.generation &&
-      this.currentOwner.page === owner.page &&
-      this.currentOwner.contextKey === owner.contextKey &&
-      this.currentOwner.searchKey === owner.searchKey
-    );
-  }
-
-  getOwnedErrorPage(owner: MentionTableRequestOwner<TPage>): TPage | null {
-    return this.isCurrent(owner) ? owner.page : null;
-  }
+  return {
+    begin,
+    invalidate() {
+      generation += 1;
+    },
+  };
 }

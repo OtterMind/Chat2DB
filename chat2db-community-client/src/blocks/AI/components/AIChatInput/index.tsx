@@ -5,6 +5,8 @@ import React, {
   ForwardedRef,
   useImperativeHandle,
   useEffect,
+  useLayoutEffect,
+  useMemo,
   useRef,
   useCallback,
 } from 'react';
@@ -25,7 +27,6 @@ import { useGlobalStore } from '@/store/global';
 import { useStyles } from './style';
 import { keyboardKey } from '@/utils';
 import { useAIStore } from '@/store/ai';
-import { ErrorCode } from '@/constants/request';
 
 import { TextAreaRef } from 'antd/es/input/TextArea';
 import { PageType } from '@/store/ai/slices/cascader/initialState';
@@ -43,22 +44,7 @@ import {
   type MentionTrigger,
   type SelectedMention,
 } from './mentionSelection';
-import {
-  MentionTableRequestCoordinator,
-  type MentionTableRequestContext,
-  type MentionTableRequestOwner,
-} from './mentionTableRequestCoordinator';
-
-function toMentionTableRequestContext(contextInfo: IAICascaderData): MentionTableRequestContext {
-  if (!contextInfo) {
-    return {};
-  }
-  return {
-    dataSourceId: contextInfo.dataSourceId,
-    databaseName: contextInfo.databaseName,
-    schemaName: contextInfo.schemaName,
-  };
-}
+import { createMentionTableRequests } from './mentionTableRequestCoordinator';
 
 export interface SendParams {
   input: string;
@@ -145,10 +131,6 @@ const AIChatInput = forwardRef((props: ChatInputProps, ref: ForwardedRef<ChatInp
   const textareaRef = useRef<TextAreaRef>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const isComposingRef = useRef<boolean>(false); // IME input method combination status
-  const mentionTableRequestCoordinatorRef = useRef(new MentionTableRequestCoordinator<PageType>());
-
-  // caches tables without search conditions
-  const tableListWithoutSearchKey = useRef<ITable[]>([]);
 
   const { mainPageActiveTab } = useGlobalStore((state) => ({
     mainPageActiveTab: state.mainPageActiveTab,
@@ -213,108 +195,32 @@ const AIChatInput = forwardRef((props: ChatInputProps, ref: ForwardedRef<ChatInp
     }, 0);
   }, [focusInput, prefillInputState?.token]);
 
-  useEffect(() => {
-    tableListWithoutSearchKey.current = [];
+  const mentionContext = cascaderDataMap[mainPageActiveTab];
+  const tableRequests = useMemo(
+    () =>
+      createMentionTableRequests(
+        mainPageActiveTab as PageType,
+        mentionContext,
+        sqlService,
+        setTableList,
+        clearCascaderData,
+      ),
+    [mainPageActiveTab, mentionContext, clearCascaderData],
+  );
+  const fetchTableList = useMemo(() => debounce((load: () => Promise<void>) => load(), 300), []);
+
+  useLayoutEffect(() => {
     setSelectedMentions([]);
     setMentionTrigger(null);
     setTableList([]);
-    const contextInfo = cascaderDataMap[mainPageActiveTab];
-    if (contextInfo) {
-      const requestOwner = mentionTableRequestCoordinatorRef.current.beginRequest(
-        mainPageActiveTab as PageType,
-        toMentionTableRequestContext(contextInfo),
-        '',
-      );
-      fetchTableList(contextInfo, '', requestOwner);
-    } else {
-      mentionTableRequestCoordinatorRef.current.invalidate();
+    if (mentionContext?.dataSourceId) {
+      fetchTableList(tableRequests.begin(''));
     }
-  }, [mainPageActiveTab, cascaderDataMap[mainPageActiveTab]]);
-
-  const fetchTableList = useRef(
-    debounce(
-      async (
-        _contextInfo: IAICascaderData,
-        searchKey: string,
-        requestOwner: MentionTableRequestOwner<PageType>,
-      ) => {
-        if (!_contextInfo?.dataSourceId || !mentionTableRequestCoordinatorRef.current.isCurrent(requestOwner)) {
-          return;
-        }
-        if (!searchKey && tableListWithoutSearchKey.current.length) {
-          setTableList(tableListWithoutSearchKey.current);
-          return;
-        }
-        let res;
-        let viewRes;
-        try {
-          res = await sqlService.getTableList({
-            dataSourceId: _contextInfo.dataSourceId,
-            databaseName: _contextInfo.databaseName,
-            schemaName: _contextInfo.schemaName,
-            pageNo: 1,
-            pageSize: 1000,
-            searchKey,
-          });
-          if (!mentionTableRequestCoordinatorRef.current.isCurrent(requestOwner)) {
-            return;
-          }
-          viewRes = await sqlService.getViewList({
-            dataSourceId: _contextInfo.dataSourceId,
-            databaseName: _contextInfo.databaseName,
-            schemaName: _contextInfo.schemaName,
-            pageNo: 1,
-            pageSize: 1000,
-            searchKey,
-          });
-          if (!mentionTableRequestCoordinatorRef.current.isCurrent(requestOwner)) {
-            return;
-          }
-        } catch (error) {
-          const requestError = error as { errorCode?: string };
-          const ownedPage = mentionTableRequestCoordinatorRef.current.getOwnedErrorPage(requestOwner);
-          if (
-            ownedPage &&
-            (requestError.errorCode === 'QUERY_DATASOURCE_ERROR' ||
-              requestError.errorCode === ErrorCode.NeedLoggedIn)
-          ) {
-            tableListWithoutSearchKey.current = [];
-            setTableList([]);
-            clearCascaderData(ownedPage);
-          }
-          return;
-        }
-
-        const atTableList =
-          res.data?.map((s) => ({
-            ...s,
-            tableType: 'TABLE',
-          })) || [];
-
-        const atViewList =
-          viewRes.data?.map((s) => ({
-            ...s,
-            tableType: 'VIEW',
-          })) || [];
-
-        const list = [...atTableList, ...atViewList];
-
-        if (!searchKey) {
-          tableListWithoutSearchKey.current = list;
-        }
-
-        setTableList(list);
-      },
-      300,
-    ),
-  ).current;
-
-  useEffect(() => {
     return () => {
-      mentionTableRequestCoordinatorRef.current.invalidate();
+      tableRequests.invalidate();
       fetchTableList.cancel();
     };
-  }, []);
+  }, [tableRequests, fetchTableList, mentionContext]);
 
   const handleSend = async (params?: SendParams) => {
     if (loading || attachmentLoading) return;
@@ -562,7 +468,7 @@ const AIChatInput = forwardRef((props: ChatInputProps, ref: ForwardedRef<ChatInp
   ) => {
     const nextTrigger = detectMentionTrigger(value, cursor);
     if (!nextTrigger) {
-      mentionTableRequestCoordinatorRef.current.invalidate();
+      tableRequests.invalidate();
       setMentionTrigger(null);
       onTrigger(false);
       return;
@@ -570,17 +476,7 @@ const AIChatInput = forwardRef((props: ChatInputProps, ref: ForwardedRef<ChatInp
 
     setTableList([]);
     setMentionTrigger(nextTrigger);
-    const contextInfo = cascaderDataMap[mainPageActiveTab];
-    if (contextInfo) {
-      const requestOwner = mentionTableRequestCoordinatorRef.current.beginRequest(
-        mainPageActiveTab as PageType,
-        toMentionTableRequestContext(contextInfo),
-        nextTrigger.query,
-      );
-      fetchTableList(contextInfo, nextTrigger.query, requestOwner);
-    } else {
-      mentionTableRequestCoordinatorRef.current.invalidate();
-    }
+    fetchTableList(tableRequests.begin(nextTrigger.query));
     onTrigger(nextTrigger);
   };
 
@@ -622,7 +518,7 @@ const AIChatInput = forwardRef((props: ChatInputProps, ref: ForwardedRef<ChatInp
           };
           return upsertSelectedMention(previous, nextMention);
         });
-        mentionTableRequestCoordinatorRef.current.invalidate();
+        tableRequests.invalidate();
         setMentionTrigger(null);
         window.setTimeout(() => {
           textarea?.focus();

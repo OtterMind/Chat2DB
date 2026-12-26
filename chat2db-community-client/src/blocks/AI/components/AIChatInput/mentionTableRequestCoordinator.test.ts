@@ -1,15 +1,10 @@
 import assert from 'node:assert/strict';
-import {
-  MentionSuggestionResolution,
-  MentionTableRequestCoordinator,
-  type MentionTableRequestOwner,
-} from './mentionTableRequestCoordinator';
-
-type TestPage = 'workspace' | 'stream';
+import test from 'node:test';
+import { createMentionTableRequests } from './mentionTableRequestCoordinator';
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  let reject!: (reason: Error) => void;
+  let reject!: (reason: unknown) => void;
   const promise = new Promise<T>((next, fail) => {
     resolve = next;
     reject = fail;
@@ -17,161 +12,131 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-async function commitWhenCurrent(
-  coordinator: MentionTableRequestCoordinator<TestPage>,
-  owner: MentionTableRequestOwner<TestPage>,
-  response: Promise<string>,
-  commits: string[],
-) {
-  const value = await response;
-  if (coordinator.isCurrent(owner)) {
-    commits.push(value);
-  }
-}
+const result = (name: string) => ({ data: [{ name }] });
 
-async function clearOwnedPageOnError(
-  coordinator: MentionTableRequestCoordinator<TestPage>,
-  owner: MentionTableRequestOwner<TestPage>,
-  response: Promise<never>,
-  clearedPages: TestPage[],
-) {
-  try {
-    await response;
-  } catch {
-    const page = coordinator.getOwnedErrorPage(owner);
-    if (page) {
-      clearedPages.push(page);
-    }
-  }
-}
-
-async function run() {
-  const tableOnlyResolution = new MentionSuggestionResolution(true);
-  assert.equal(tableOnlyResolution.resolveKnowledge(false), 'wait');
-  assert.equal(
-    tableOnlyResolution.resolveTable(true),
-    'open',
-    'table candidates must open the mention menu when knowledge has no candidates',
-  );
-
-  const knowledgeOnlyResolution = new MentionSuggestionResolution(false);
-  assert.equal(knowledgeOnlyResolution.resolveKnowledge(true), 'open');
-
-  const emptyResolution = new MentionSuggestionResolution(true);
-  assert.equal(emptyResolution.resolveTable(false), 'wait');
-  assert.equal(emptyResolution.resolveKnowledge(false), 'close');
-
-  const reverseEmptyResolution = new MentionSuggestionResolution(true);
-  assert.equal(reverseEmptyResolution.resolveKnowledge(false), 'wait');
-  assert.equal(reverseEmptyResolution.resolveTable(false), 'close');
-
-  const delayedKnowledgeResolution = new MentionSuggestionResolution(true);
-  assert.equal(delayedKnowledgeResolution.resolveTable(false), 'wait');
-  assert.equal(delayedKnowledgeResolution.resolveKnowledge(true), 'open');
-
-  const alreadyOpenResolution = new MentionSuggestionResolution(true);
-  assert.equal(alreadyOpenResolution.resolveTable(true), 'open');
-  assert.equal(alreadyOpenResolution.resolveKnowledge(true), 'ignore');
-
-  const contextCoordinator = new MentionTableRequestCoordinator<TestPage>();
-  const contextA = deferred<string>();
-  const contextB = deferred<string>();
-  const contextCommits: string[] = [];
-  const contextAOwner = contextCoordinator.beginRequest(
+test('a newer search supersedes the preload before the debounce fires', async () => {
+  const preload = deferred<ReturnType<typeof result>>();
+  const commits: string[][] = [];
+  const views: string[] = [];
+  const requests = createMentionTableRequests(
     'workspace',
-    { dataSourceId: 1, databaseName: 'db-a', schemaName: 'schema-a' },
-    '',
+    { dataSourceId: 1 },
+    {
+      getTableList: async ({ searchKey }) => (searchKey ? result(searchKey) : preload.promise),
+      getViewList: async ({ searchKey }) => {
+        views.push(searchKey ?? '');
+        return result('orders_view');
+      },
+    },
+    (rows) => commits.push(rows.map((row) => row.name)),
+    () => assert.fail('unexpected error on current page'),
   );
-  const contextARequest = commitWhenCurrent(
-    contextCoordinator,
-    contextAOwner,
-    contextA.promise,
-    contextCommits,
-  );
-  const contextBOwner = contextCoordinator.beginRequest(
+  const first = requests.begin('')();
+  const next = requests.begin('orders');
+  preload.resolve(result('old table'));
+  await first;
+  assert.deepEqual(views, []);
+  assert.deepEqual(commits, []);
+  await next();
+  assert.deepEqual(views, ['orders']);
+  assert.deepEqual(commits, [['orders', 'orders_view']]);
+});
+
+test('switching pages drops old results and only clears the page owning the failure', async () => {
+  const oldView = deferred<ReturnType<typeof result>>();
+  const waitingForView = deferred<void>();
+  const cleared: string[] = [];
+  const old = createMentionTableRequests(
     'workspace',
-    { dataSourceId: 2, databaseName: 'db-b', schemaName: 'schema-b' },
-    '',
-  );
-  const contextBRequest = commitWhenCurrent(
-    contextCoordinator,
-    contextBOwner,
-    contextB.promise,
-    contextCommits,
-  );
-  contextB.resolve('context-b');
-  await contextBRequest;
-  contextA.resolve('context-a');
-  await contextARequest;
-
-  const searchCoordinator = new MentionTableRequestCoordinator<TestPage>();
-  const oldSearch = deferred<string>();
-  const newSearch = deferred<string>();
-  const searchCommits: string[] = [];
-  const oldSearchOwner = searchCoordinator.beginRequest('stream', { dataSourceId: 7 }, 'old');
-  const oldSearchRequest = commitWhenCurrent(
-    searchCoordinator,
-    oldSearchOwner,
-    oldSearch.promise,
-    searchCommits,
-  );
-  const newSearchOwner = searchCoordinator.beginRequest('stream', { dataSourceId: 7 }, 'new');
-  const newSearchRequest = commitWhenCurrent(
-    searchCoordinator,
-    newSearchOwner,
-    newSearch.promise,
-    searchCommits,
-  );
-  newSearch.resolve('search-new');
-  await newSearchRequest;
-  oldSearch.resolve('search-old');
-  await oldSearchRequest;
-
-  const errorCoordinator = new MentionTableRequestCoordinator<TestPage>();
-  const staleFailure = deferred<never>();
-  const currentFailure = deferred<never>();
-  const clearedPages: TestPage[] = [];
-  const staleErrorOwner = errorCoordinator.beginRequest('workspace', { dataSourceId: 11 }, 'first');
-  const staleErrorRequest = clearOwnedPageOnError(
-    errorCoordinator,
-    staleErrorOwner,
-    staleFailure.promise,
-    clearedPages,
-  );
-  const currentErrorOwner = errorCoordinator.beginRequest('stream', { dataSourceId: 12 }, 'second');
-  const currentErrorRequest = clearOwnedPageOnError(
-    errorCoordinator,
-    currentErrorOwner,
-    currentFailure.promise,
-    clearedPages,
-  );
-  staleFailure.reject(new Error('stale failure'));
-  await staleErrorRequest;
-  currentFailure.reject(new Error('current failure'));
-  await currentErrorRequest;
-
-  const invalidatedOwner = errorCoordinator.beginRequest('stream', { dataSourceId: 13 }, 'pending');
-  errorCoordinator.invalidate();
-
-  assert.deepEqual(
+    { dataSourceId: 1 },
     {
-      contextCommits,
-      searchCommits,
-      clearedPages,
-      invalidatedOwnerIsCurrent: errorCoordinator.isCurrent(invalidatedOwner),
+      getTableList: async () => result('old table'),
+      getViewList: () => {
+        waitingForView.resolve();
+        return oldView.promise;
+      },
     },
-    {
-      contextCommits: ['context-b'],
-      searchCommits: ['search-new'],
-      clearedPages: ['stream'],
-      invalidatedOwnerIsCurrent: false,
-    },
+    () => assert.fail('stale page must not commit results'),
+    (page) => cleared.push(page),
   );
+  const pending = old.begin('')();
+  await waitingForView.promise;
+  old.invalidate();
+  const next = createMentionTableRequests(
+    'stream',
+    { dataSourceId: 2 },
+    {
+      getTableList: async () => Promise.reject({ errorCode: 'QUERY_DATASOURCE_ERROR' }),
+      getViewList: () => assert.fail('a failed table request must skip the view lookup'),
+    },
+    (rows) => assert.deepEqual(rows, []),
+    (page) => cleared.push(page),
+  );
+  oldView.reject({ errorCode: 'QUERY_DATASOURCE_ERROR' });
+  await pending;
+  assert.deepEqual(cleared, []);
+  await next.begin('')();
+  assert.deepEqual(cleared, ['stream']);
+});
 
-  console.log('AI mention table request coordinator tests passed.');
-}
+test('a datasource change discards both debounced and in-flight preload results', async () => {
+  const tables = deferred<ReturnType<typeof result>>();
+  const lookups: number[] = [];
+  const commits: string[] = [];
+  const requestsFor = (dataSourceId: number) => createMentionTableRequests(
+    'workspace',
+    { dataSourceId },
+    {
+      getTableList: async (params) => {
+        lookups.push(params.dataSourceId);
+        return params.dataSourceId === 1 ? tables.promise : result('current');
+      },
+      getViewList: async () => ({ data: [] }),
+    },
+    (rows) => commits.push(...rows.map((row) => row.name)),
+    () => assert.fail('successful lookups must not clear the context'),
+  );
+  const old = requestsFor(1);
+  const pending = old.begin('')();
+  old.invalidate();
+  const intermediate = requestsFor(2);
+  const queued = intermediate.begin('');
+  intermediate.invalidate();
+  await requestsFor(3).begin('')();
+  await queued();
+  tables.resolve(result('stale'));
+  await pending;
+  assert.deepEqual(lookups, [1, 3]);
+  assert.deepEqual(commits, ['current']);
+});
 
-run().catch((error) => {
-  console.error(error);
-  process.exitCode = 1;
+test('a late view cannot replace a newer list or its unfiltered cache', async () => {
+  const firstView = deferred<ReturnType<typeof result>>();
+  const waitingForView = deferred<void>();
+  let count = 0;
+  const commits: string[][] = [];
+  const requests = createMentionTableRequests(
+    'dashboard',
+    { dataSourceId: 42 },
+    {
+      getTableList: async () => result('table'),
+      getViewList: async () => {
+        if (++count === 1) {
+          waitingForView.resolve();
+          return firstView.promise;
+        }
+        return result('new view');
+      },
+    },
+    (rows) => commits.push(rows.map((row) => row.name)),
+    () => assert.fail('unexpected error on current page'),
+  );
+  const pending = requests.begin('')();
+  await waitingForView.promise;
+  await requests.begin('')();
+  firstView.resolve(result('old view'));
+  await pending;
+  await requests.begin('')();
+  assert.equal(count, 2);
+  assert.deepEqual(commits, [['table', 'new view'], ['table', 'new view']]);
 });
