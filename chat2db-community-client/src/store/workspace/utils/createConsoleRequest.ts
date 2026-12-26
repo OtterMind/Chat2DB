@@ -16,6 +16,11 @@ export function removePendingConsoleRequest(requestIds: readonly string[], reque
   return requestIds.filter((currentRequestId) => currentRequestId !== requestId);
 }
 
+// UI event handlers leave error reporting to the request layer and only navigate on success.
+export function handleConsoleCreation(request: Promise<number>, onCreated?: (consoleId: number) => void) {
+  return request.then(onCreated, () => undefined);
+}
+
 export async function runCreateConsoleRequest<TTab>(dependencies: CreateConsoleRequestDependencies<TTab>) {
   try {
     dependencies.begin();

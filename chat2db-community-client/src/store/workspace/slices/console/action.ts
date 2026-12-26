@@ -88,7 +88,7 @@ export interface ConsoleAction {
     name?: string;
     nameCustomized?: boolean;
   }) => void;
-  createConsole: (params: ICreateConsoleParams) => Promise<any>;
+  createConsole: (params: ICreateConsoleParams) => Promise<number>;
   addWorkspaceTab: (params: any, options?: { activate?: boolean }) => void;
   setEditorToList: (id: number | string, editorIns: any) => void;
   deleteEditor: (id: number | string) => void;

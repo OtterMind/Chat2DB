@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
-import { addPendingConsoleRequest, removePendingConsoleRequest, runCreateConsoleRequest } from './createConsoleRequest';
+import {
+  addPendingConsoleRequest,
+  handleConsoleCreation,
+  removePendingConsoleRequest,
+  runCreateConsoleRequest,
+} from './createConsoleRequest';
 
 interface TestTab {
   id: number;
@@ -90,6 +95,24 @@ async function testConcurrentCreatesUseLatestTabsAndKeepLoading() {
   assert.deepEqual(loading, [true, false]);
 }
 
+async function testUiOnlyOpensSuccessfullyCreatedConsoles() {
+  const successful = deferred<number>();
+  const failed = deferred<number>();
+  const opened: number[] = [];
+  const appendToPane = (id: number) => opened.push(id);
+  const first = handleConsoleCreation(successful.promise, appendToPane);
+  const second = handleConsoleCreation(failed.promise, appendToPane);
+
+  failed.reject(new Error('create failed'));
+  await second;
+  assert.deepEqual(opened, [], 'failed requests must not select or append a tab');
+  successful.resolve(23);
+  await first;
+  assert.deepEqual(opened, [23]);
+
+  await handleConsoleCreation(Promise.reject(new Error('shortcut create failed')));
+}
+
 async function testLifecycleErrorsStillFinish() {
   const beginFailure = new Error('begin failed');
   const tabFailure = new Error('set tabs failed');
@@ -157,6 +180,7 @@ function testStaleCompletionCannotClearANewerRequestAfterReset() {
 void Promise.all([
   testRejectsAndReleasesLoading(),
   testConcurrentCreatesUseLatestTabsAndKeepLoading(),
+  testUiOnlyOpensSuccessfullyCreatedConsoles(),
   testLifecycleErrorsStillFinish(),
 ]).then(() => {
   testStaleCompletionCannotClearANewerRequestAfterReset();

@@ -22,6 +22,7 @@ import { useGlobalStore } from '@/store/global';
 import { useImportExportStore } from '@/store/importExport';
 import { useTreeStore } from '@/store/tree';
 import { useWorkspaceStore } from '@/store/workspace';
+import { handleConsoleCreation } from '@/store/workspace/utils/createConsoleRequest';
 
 import aiService from '@/service/ai';
 import connectionService from '@/service/connection';
@@ -664,7 +665,7 @@ export const useCreateRightClickMenu = () => {
         text: i18n('workspace.menu.queryConsole'),
         icon: 'icon-terminal',
         handle: () => {
-          createConsole({
+          const creation = createConsole({
             dataSourceId: dataSourceId!,
             dataSourceName: dataSourceName!,
             environmentId,
@@ -673,6 +674,7 @@ export const useCreateRightClickMenu = () => {
             databaseName,
             schemaName,
           });
+          void handleConsoleCreation(creation);
         },
         discard: !hasPermission,
       },

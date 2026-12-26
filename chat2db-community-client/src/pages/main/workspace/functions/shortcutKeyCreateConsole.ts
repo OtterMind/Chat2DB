@@ -1,4 +1,5 @@
 import { useWorkspaceStore } from '@/store/workspace';
+import { handleConsoleCreation } from '@/store/workspace/utils/createConsoleRequest';
 import { useTreeStore } from '@/store/tree';
 
 export const handelCreateConsole = () => {
@@ -19,7 +20,7 @@ export const handelCreateConsole = () => {
       databaseName: currentTreeNode.extraParams.databaseName,
       schemaName: currentTreeNode.extraParams.schemaName,
     };
-    createConsole(param);
+    void handleConsoleCreation(createConsole(param));
   } else if (dataSourceList?.[0]?.extraParams) {
     const param: any = {
       dataSourceId: dataSourceList[0].extraParams.dataSourceId,
@@ -31,6 +32,6 @@ export const handelCreateConsole = () => {
       watermarkContent: dataSourceList[0].extraParams.watermarkContent,
       databaseType: dataSourceList[0].extraParams.databaseType,
     };
-    createConsole(param);
+    void handleConsoleCreation(createConsole(param));
   }
 };
