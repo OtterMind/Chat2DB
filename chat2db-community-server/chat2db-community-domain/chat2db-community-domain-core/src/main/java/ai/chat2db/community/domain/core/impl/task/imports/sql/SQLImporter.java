@@ -53,7 +53,8 @@ public class SQLImporter implements IImportStrategy {
             context.logInfo(TaskEventCode.FILE_READ_STARTED.name(), "Reading SQL import file");
             if (StringUtils.equalsAnyIgnoreCase(databaseType, DatabaseTypeEnum.MYSQL.name(),
                     DatabaseTypeEnum.ORACLE.name(), DatabaseTypeEnum.OSCAR.name(),
-                    DatabaseTypeEnum.SQLSERVER.name(), DatabaseTypeEnum.POSTGRESQL.name())) {
+                    DatabaseTypeEnum.SQLSERVER.name(), DatabaseTypeEnum.POSTGRESQL.name(),
+                    DatabaseTypeEnum.BIGQUERY.name())) {
                 ConsoleTaskProgressListener consoleProgressListener =
                         new ConsoleTaskProgressListener(context, sourceFile);
                 SyncSqlBatchHandler syncSqlBatchHandler = new SyncSqlBatchHandler(context, sqlExecutor);
