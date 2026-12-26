@@ -45,6 +45,7 @@ export interface IMonacoEditorProps {
 }
 
 export interface IExportRefFunction {
+  getModel: () => monaco.editor.ITextModel | null;
   getCurrentSelectContent: () => string;
   getAllContent: () => string;
   setValue: (text: any, range?: IRangeType) => void;
@@ -240,6 +241,7 @@ function MonacoEditor(props: IMonacoEditorProps, ref: ForwardedRef<IExportRefFun
   }, [editorRef.current, isFocus]);
 
   useImperativeHandle(ref, () => ({
+    getModel: () => editorRef.current?.getModel() ?? null,
     getCurrentSelectContent,
     getAllContent,
     setValue,

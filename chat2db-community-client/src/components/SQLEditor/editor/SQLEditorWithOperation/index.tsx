@@ -12,7 +12,7 @@ import { IConsoleReturnExecuteSql, IBoundInfo, TreeNodeData } from '@/typings';
 import { saveFileToDesktop, saveLocalFileContent, waitForLocalFileSave } from '@/utils/file';
 import i18n from '@/i18n';
 import { useSaveEditorData } from '@/components/SQLEditor/hooks/useSaveEditorData';
-import { formatSql } from '../../helper/utils';
+import { formatSql } from '@/utils/sql/formatSql';
 import ContextMenu from '../../components/ContextMenu';
 import * as monaco from 'monaco-editor';
 import { useGlobalStore } from '@/store/global';
@@ -1126,16 +1126,24 @@ const SQLEditorWithOperation = forwardRef<ISQLEditorWithOperationRef, ISQLEditor
   }, [contentDiffSourceId, dbInfo, enableContentDiffHints, id, sqlFileName, workspaceTabsTitle]);
 
   const handleFormat = async () => {
-    const sql = sqlEditorRef.current?.getValue() || '';
-    const selectedContent = sqlEditorRef.current?.getSelectedContent();
     if (!dbInfo.databaseType) {
       staticMessage.warning(i18n('common.placeholder.select', i18n('common.database.title')));
       return;
     }
 
-    const formatSQL = await formatSql(selectedContent || sql, dbInfo.databaseType);
-
-    setValue(formatSQL, selectedContent ? 'replace' : 'cover');
+    const editor = getInstance();
+    const model = editor?.getModel();
+    if (!editor || !model) return;
+    const version = model.getVersionId();
+    const selection = editor.getSelection();
+    const hasSelection = selection && !selection.isEmpty();
+    const sql = hasSelection ? model.getValueInRange(selection) : model.getValue();
+    const formatted = await formatSql(sql, dbInfo.databaseType);
+    if (formatted === undefined || getInstance()?.getModel() !== model || model.getVersionId() !== version) {
+      return;
+    }
+    if (hasSelection && !selection.equalsRange(editor.getSelection())) return;
+    setValue(formatted, hasSelection ? 'replace' : 'cover');
   };
 
   const handleContextMenu = (e: monaco.editor.IEditorMouseEvent) => {
