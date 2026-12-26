@@ -43,6 +43,8 @@ public class SqliteMetaData extends DefaultMetaService implements IDbMetaData {
         DefaultSQLExecutor.getInstance().execute(connection, sql, resultSet -> {
             if (resultSet.next()) {
                 view.setDatabaseName(databaseName);
+                view.setSchemaName(schemaName);
+                view.setName(viewName);
                 view.setDdl(resultSet.getString("sql"));
             }
         });
