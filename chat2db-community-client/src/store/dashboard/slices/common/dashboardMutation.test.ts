@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { filterSchemaByChartIds } from '@/utils/dashboard';
+import { test } from 'node:test';
 import {
-  captureDashboardChartDeleteMutation,
+  createDashboardChartDeleter,
   isDashboardMutationCurrent,
-  resolveDashboardChartDeleteTarget,
   resolveDashboardMutationState,
 } from './dashboardMutation';
+import type { IDashboardItem } from '@/typings';
 
 const dashboardA = {
   id: 1,
@@ -44,40 +44,56 @@ assert.deepEqual(currentUpdateState.currentDashboard, {
   description: 'newer local description',
 });
 
-const deleteMutation = captureDashboardChartDeleteMutation(dashboardA, 10);
-const deleteTargetAfterSwitch = resolveDashboardChartDeleteTarget(
-  deleteMutation,
-  dashboardB,
-  filterSchemaByChartIds,
-);
-assert.deepEqual(deleteTargetAfterSwitch?.chartIds, [20]);
-assert.deepEqual(JSON.parse(deleteTargetAfterSwitch?.schema || '[]'), [
-  { i: '20', x: 6, y: 0, w: 6, h: 4 },
-]);
+test('a failed deletion does not remove the chart from a concurrent successful save', async () => {
+  const saves: IDashboardItem[] = [];
+  const remove = createDashboardChartDeleter({
+    current: () => dashboardA,
+    remove: async (chartId) => {
+      if (chartId === 10) throw new Error('delete failed');
+    },
+    publish: () => undefined,
+    save: async (patch) => saves.push(patch),
+  });
+  await Promise.all([assert.rejects(remove(10), /delete failed/), remove(20)]);
+  assert.deepEqual(saves, [{ id: 1, chartIds: [10], schema: JSON.stringify([{ i: '10', x: 0, y: 0, w: 6, h: 4 }]) }]);
+});
 
-const deleteStateAfterSwitch = resolveDashboardMutationState(
-  dashboardB,
-  [dashboardA, dashboardB],
-  deleteTargetAfterSwitch!,
-);
-assert.deepEqual(
-  deleteStateAfterSwitch.currentDashboard,
-  dashboardB,
-  'a delayed chart deletion for A must not remove charts from dashboard B',
-);
-assert.deepEqual(deleteStateAfterSwitch.dashboardList[0].chartIds, [20]);
+test('a failed save is reported without blocking later saves or dropping confirmed deletions', async () => {
+  const saves: IDashboardItem[] = [];
+  const remove = createDashboardChartDeleter({
+    current: () => dashboardA,
+    remove: async () => undefined,
+    publish: () => undefined,
+    save: async (patch) => {
+      saves.push(patch);
+      if (saves.length === 1) throw new Error('save failed');
+    },
+  });
+  await Promise.all([assert.rejects(remove(10), /save failed/), remove(20)]);
+  assert.deepEqual(saves[1], { id: 1, chartIds: [], schema: '[]' });
+});
 
-const currentAWithNewerName = { ...dashboardA, name: 'Dashboard A renamed while deleting' };
-const deleteTargetWithoutSwitch = resolveDashboardChartDeleteTarget(
-  deleteMutation,
-  currentAWithNewerName,
-  filterSchemaByChartIds,
-);
-assert.equal(deleteTargetWithoutSwitch?.name, 'Dashboard A renamed while deleting');
-assert.deepEqual(deleteTargetWithoutSwitch?.chartIds, [20]);
-
-assert.equal(captureDashboardChartDeleteMutation(null, 10), null);
-assert.equal(resolveDashboardChartDeleteTarget(null, dashboardB, filterSchemaByChartIds), null);
+test('deleting after a rename keeps the latest dashboard fields and skips missing owners', async () => {
+  let selected: IDashboardItem | null = dashboardA;
+  const saves: IDashboardItem[] = [];
+  const remove = createDashboardChartDeleter({
+    current: () => selected,
+    remove: async () => undefined,
+    publish: (patch) => {
+      selected = { ...selected, ...patch };
+    },
+    save: async (patch) => saves.push(patch),
+  });
+  const deletion = remove(10);
+  selected = { ...dashboardA, name: 'New name', chartIds: [10, 20, 30] };
+  await deletion;
+  assert.equal(selected.name, 'New name');
+  assert.deepEqual(selected.chartIds, [20, 30]);
+  assert.equal(saves[0].name, undefined);
+  selected = null;
+  await remove(20);
+  assert.equal(saves.length, 1);
+});
 
 const listWithoutMutationId = [dashboardA, dashboardB];
 assert.equal(

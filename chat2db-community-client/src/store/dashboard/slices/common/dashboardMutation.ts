@@ -1,12 +1,5 @@
 import type { IDashboardItem } from '@/typings';
-
-type DashboardSchemaFilter = (chartIds?: number[], schema?: string) => string;
-
-export interface DashboardChartDeleteMutation {
-  chartId: number;
-  dashboardId: number;
-  dashboardSnapshot: IDashboardItem;
-}
+import { filterSchemaByChartIds } from '@/utils/dashboard';
 
 export function isDashboardMutationCurrent(
   currentDashboard: IDashboardItem | null | undefined,
@@ -36,39 +29,43 @@ export function resolveDashboardMutationState(
   };
 }
 
-export function captureDashboardChartDeleteMutation(
-  currentDashboard: IDashboardItem | null | undefined,
-  chartId: number,
-): DashboardChartDeleteMutation | null {
-  if (currentDashboard?.id == null) {
-    return null;
-  }
-  return {
-    chartId,
-    dashboardId: currentDashboard.id,
-    dashboardSnapshot: {
-      ...currentDashboard,
-      chartIds: currentDashboard.chartIds ? [...currentDashboard.chartIds] : currentDashboard.chartIds,
-    },
-  };
+interface ChartDeletionActions {
+  current: () => IDashboardItem | null | undefined;
+  remove: (chartId: number) => Promise<unknown>;
+  publish: (patch: IDashboardItem) => void;
+  save: (patch: IDashboardItem) => Promise<unknown>;
 }
 
-export function resolveDashboardChartDeleteTarget(
-  mutation: DashboardChartDeleteMutation | null,
-  currentDashboard: IDashboardItem | null | undefined,
-  filterSchema: DashboardSchemaFilter,
-): IDashboardItem | null {
-  if (!mutation) {
-    return null;
-  }
-  const targetDashboard =
-    currentDashboard?.id === mutation.dashboardId
-      ? currentDashboard
-      : mutation.dashboardSnapshot;
-  const chartIds = targetDashboard.chartIds?.filter((chartId) => chartId !== mutation.chartId);
-  return {
-    ...targetDashboard,
-    chartIds,
-    schema: filterSchema(chartIds, targetDashboard.schema),
+interface PendingDeletions {
+  count: number;
+  removed: Set<number>;
+  saved: Promise<unknown>;
+}
+
+export function createDashboardChartDeleter({ current, remove, publish, save }: ChartDeletionActions) {
+  const pending = new Map<number, PendingDeletions>();
+  return async (chartId: number) => {
+    const owner = current();
+    if (owner?.id == null) return;
+    const { id } = owner;
+    const batch = pending.get(id) ?? { count: 0, removed: new Set<number>(), saved: Promise.resolve() };
+    batch.count += 1;
+    pending.set(id, batch);
+    try {
+      await remove(chartId);
+      batch.removed.add(chartId);
+      const selected = current();
+      const target = selected?.id === id ? selected : owner;
+      const chartIds = target.chartIds?.filter((item) => !batch.removed.has(item));
+      const patch = { id, chartIds, schema: filterSchemaByChartIds(chartIds, target.schema) };
+      publish(patch);
+      // Each save replaces the chart list, so persist successful deletions in completion order.
+      const saving = batch.saved.then(() => save(patch));
+      batch.saved = saving.catch(() => undefined);
+      await saving;
+    } finally {
+      batch.count -= 1;
+      if (!batch.count) pending.delete(id);
+    }
   };
 }

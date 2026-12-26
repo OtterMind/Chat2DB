@@ -1,7 +1,6 @@
 import {
-  captureDashboardChartDeleteMutation,
+  createDashboardChartDeleter,
   isDashboardMutationCurrent,
-  resolveDashboardChartDeleteTarget,
   resolveDashboardMutationState,
 } from './dashboardMutation';
 import { StateCreator } from 'zustand';
@@ -18,7 +17,6 @@ import {
 } from '@/service/dashboard';
 import i18n from '@/i18n';
 import { staticMessage } from '@chat2db/ui';
-import { filterSchemaByChartIds } from '@/utils/dashboard';
 
 export interface CommonAction {
   /** Set up Dashboard list */
@@ -117,19 +115,12 @@ export const createCommonAction: StateCreator<DashboardStore, [['zustand/devtool
     // set({ currentDashboard: { ...currentDashboard, schema: JSON.stringify(layout) } });
     get().updateDashboard({ ...currentDashboard, schema: JSON.stringify(layout) });
   },
-  deleteChart: (id) => {
-    const mutation = captureDashboardChartDeleteMutation(get().currentDashboard, id);
-    return deleteChart({ id }).then(() => {
-      const updatedDashboard = resolveDashboardChartDeleteTarget(
-        mutation,
-        get().currentDashboard,
-        filterSchemaByChartIds,
-      );
-      if (!updatedDashboard) return;
-      set(resolveDashboardMutationState(get().currentDashboard, get().dashboardList, updatedDashboard));
-      get().updateDashboard(updatedDashboard);
-    });
-  },
+  deleteChart: createDashboardChartDeleter({
+    current: () => get().currentDashboard,
+    remove: (id) => deleteChart({ id }),
+    publish: (patch) => set(resolveDashboardMutationState(get().currentDashboard, get().dashboardList, patch)),
+    save: updateDashboard,
+  }),
   getDashboardById: (id) => {
     // This is not possible on the desktop
     // if (!checkIsSharePage()) {
