@@ -288,6 +288,10 @@ public class BigQueryParser extends PgsqlSqlParser {
         CASE_STATEMENT
     }
 
+    private enum ProcedureHeader {
+        NONE, CREATE, PROCEDURE, PARAMETERS
+    }
+
     private static final class ScriptBlockTracker {
 
         private final Deque<ScriptBlock> blocks = new ArrayDeque<>();
@@ -297,6 +301,7 @@ public class BigQueryParser extends PgsqlSqlParser {
         private boolean pendingEnd;
         private boolean pendingEndAtStatementStart;
         private boolean pendingExceptionHandler;
+        private ProcedureHeader procedureHeader = ProcedureHeader.NONE;
         private char pathSeparator;
         private int caseExpressionDepth;
 
@@ -350,9 +355,23 @@ public class BigQueryParser extends PgsqlSqlParser {
             }
             boolean tokenStartsStatement = atStatementStart;
 
+            // CREATE [OR REPLACE] PROCEDURE is the one place a block can start
+            // mid-statement. Its name can itself be "begin", before the parameters.
+            if (procedureHeader == ProcedureHeader.CREATE && !"OR".equals(token) && !"REPLACE".equals(token)) {
+                procedureHeader = "PROCEDURE".equals(token) ? ProcedureHeader.PROCEDURE : ProcedureHeader.NONE;
+            }
             switch (token) {
+                case "CREATE" -> {
+                    if (atStatementStart) {
+                        procedureHeader = ProcedureHeader.CREATE;
+                    }
+                    atStatementStart = false;
+                }
                 case "BEGIN" -> {
-                    pendingBegin = true;
+                    pendingBegin = atStatementStart || procedureHeader == ProcedureHeader.PARAMETERS;
+                    if (pendingBegin) {
+                        procedureHeader = ProcedureHeader.NONE;
+                    }
                     atStatementStart = false;
                 }
                 case "END" -> {
@@ -433,14 +452,26 @@ public class BigQueryParser extends PgsqlSqlParser {
             if (Character.isWhitespace(delimiter)) {
                 return;
             }
+            if (delimiter == '(' && procedureHeader == ProcedureHeader.PROCEDURE) {
+                procedureHeader = ProcedureHeader.PARAMETERS;
+            }
             if (delimiter == '.' || delimiter == '@' || delimiter == '-' || delimiter == '/') {
                 // Reserved path components and named parameters do not open script blocks.
                 pathSeparator = delimiter;
                 pendingLabel = false;
                 return;
             }
+            if (delimiter == '`') {
+                pendingLabel = atStatementStart || pendingBegin;
+                pathSeparator = 0;
+                return;
+            }
             if (delimiter == ':') {
                 if (pendingLabel) {
+                    atStatementStart = true;
+                } else if (pendingBegin) {
+                    // "begin:" names a label rather than opening a block.
+                    pendingBegin = false;
                     atStatementStart = true;
                 } else {
                     // A colon is also permitted in a legacy-style table path. A real label
@@ -461,6 +492,7 @@ public class BigQueryParser extends PgsqlSqlParser {
             atStatementStart = true;
             pendingLabel = false;
             pendingExceptionHandler = false;
+            procedureHeader = ProcedureHeader.NONE;
             pathSeparator = 0;
             // A path such as project-case can look like subtraction until the boundary.
             caseExpressionDepth = 0;

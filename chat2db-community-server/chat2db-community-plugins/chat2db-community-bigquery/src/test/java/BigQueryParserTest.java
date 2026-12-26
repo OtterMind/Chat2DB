@@ -402,6 +402,46 @@ class BigQueryParserTest {
     }
 
     @Test
+    void beginIdentifiersDoNotOpenScriptBlocks() {
+        for (String query : List.of(
+                "SELECT 1 AS begin",
+                "SELECT begin FROM sample",
+                "SELECT (1 + 2) BeGiN",
+                "SELECT * FROM begin",
+                "CREATE TABLE begin (value INT64)")) {
+            Assertions.assertEquals(List.of(query, "SELECT 2"),
+                    sqlOf(parser.parserSqlScript(query + "; SELECT 2;")), query);
+        }
+    }
+
+    @Test
+    void recognizesBeginAsALabelAndAsABlockAfterAQuotedLabel() {
+        for (String label : List.of("begin", "`foo.bar`")) {
+            String block = label + ": BEGIN SELECT 1; END " + label;
+            Assertions.assertEquals(List.of(block, "SELECT 2"),
+                    sqlOf(parser.parserSqlScript(block + "; SELECT 2;")));
+        }
+    }
+
+    @Test
+    void preservesProcedureBodiesWithBeginIdentifiersAndNestedBlocks() {
+        String procedure = """
+                CREATE OR REPLACE PROCEDURE begin(begin INT64)
+                OPTIONS (strict_mode = FALSE)
+                BEGIN
+                  IF begin > 0 THEN
+                    nested: BEGIN
+                      SELECT begin AS begin;
+                    END nested;
+                  END IF;
+                END
+                """.strip();
+
+        Assertions.assertEquals(List.of(procedure, "SELECT 2"),
+                sqlOf(parser.parserSqlScript(procedure + "; SELECT 2;")));
+    }
+
+    @Test
     void keepsCreateProcedureBodyTogether() {
         String procedure = """
                 CREATE PROCEDURE `project.dataset.increment`(value INT64)
