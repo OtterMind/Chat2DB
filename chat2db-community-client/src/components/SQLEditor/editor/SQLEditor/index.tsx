@@ -3,6 +3,7 @@ import SQLParserService from '@/service/sqlParser';
 import { IBoundInfo } from '@/typings';
 import { useGlobalStore } from '@/store/global';
 import { debounce } from 'lodash';
+import { staticMessage } from '@chat2db/ui';
 import MonacoEditor, { MonacoEditorRef } from '../MonacoEditor';
 import CompletionProviderManager from '../../core/completionProviderManager';
 import { setBackendCompletionModel } from '../../core/sqlCompletionModelMode';
@@ -168,7 +169,6 @@ const SQLEditor = forwardRef<SQLEditorRef, SQLEditorProps>(
     ref,
   ) => {
     const { styles, theme } = useStyles();
-    const [sqlTemp, setSqlTemp] = useState<string>(defaultValue ?? '');
     const [hoverHelperInfo, setHoverHelpInfo] = useState<HoverHelperInfo>(hoverHelpDefaultConfig);
 
     const completionProvider = useRef<CompletionProviderManager>();
@@ -384,20 +384,6 @@ const SQLEditor = forwardRef<SQLEditorRef, SQLEditorProps>(
       return undefined;
     }, [active, bindSnippetPlaceholderCompletion, dbInfo, getInstance, syncBackendCompletionModel]);
 
-    useEffect(() => {
-      const { dataSourceId } = dbInfo || {};
-      if (dataSourceId && active) {
-        const sql = getValue();
-        handleSQLParser(sql);
-      }
-    }, [active]);
-
-    useEffect(() => {
-      if (sqlTemp) {
-        handleSQLParser(sqlTemp);
-      }
-    }, [sqlTemp, dbInfo]);
-
     const createSqlParserRequestContext = (
       sql: string,
       boundInfo: IBoundInfo,
@@ -502,16 +488,20 @@ const SQLEditor = forwardRef<SQLEditorRef, SQLEditorProps>(
 
     const handleSQLParser = useCallback(
       debounce((sql) => {
-        handleSQLParserRightNow(sql, dbInfo);
+        void handleSQLParserRightNow(sql, latestDbInfoRef.current);
       }, 500),
-      [dbInfo, sqlParserScope],
+      [sqlParserScope],
     );
 
     useEffect(() => {
+      const sql = getInstance()?.getValue() ?? defaultValue;
+      if (sql && latestDbInfoRef.current?.dataSourceId) {
+        handleSQLParser(sql);
+      }
       return () => {
         handleSQLParser.cancel();
       };
-    }, [handleSQLParser]);
+    }, [active, handleSQLParser]);
 
     const closeHoverHelp = useCallback(() => {
       setHoverHelpInfo(hoverHelpDefaultConfig);
@@ -521,9 +511,11 @@ const SQLEditor = forwardRef<SQLEditorRef, SQLEditorProps>(
       (sql: string) => {
         invalidateSqlParserRequestWork();
         clearBackendEditorHints();
+        // Queue parsing here so quick execution can cancel it before Monaco's delayed onChange.
+        handleSQLParser(sql);
         onContentChange?.(sql);
       },
-      [dbInfo, onContentChange, readOnly],
+      [handleSQLParser, onContentChange, readOnly],
     );
 
     const handleValueChange = useCallback(
@@ -535,7 +527,6 @@ const SQLEditor = forwardRef<SQLEditorRef, SQLEditorProps>(
       ) => {
         if (!editor) return;
 
-        setSqlTemp(sql);
         onChange && onChange?.(sql);
 
         const isAutoFillChange = autoFillEditInProgressRef.current;
@@ -1025,6 +1016,7 @@ const SQLEditor = forwardRef<SQLEditorRef, SQLEditorProps>(
             action(SQLOptType.EXECUTE_SINGLE_SQL, currentStatement.sql ?? '');
           }
         },
+        () => staticMessage.warning(i18n('common.placeholder.select', 'SQL')),
       );
     };
 

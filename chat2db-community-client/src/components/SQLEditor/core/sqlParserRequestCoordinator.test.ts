@@ -302,6 +302,36 @@ async function testDeferredExecutionUsesTriggerTimeSelectionAndCursor() {
   });
 }
 
+async function testQuickParserFailureOnlyAllowsCurrentExplicitSelection() {
+  const coordinator = new SqlParserRequestCoordinator();
+  const original = context(coordinator.createScope());
+  let current = original;
+  const executions: string[] = [];
+  const attempt = (selectedSql: string) =>
+    runAfterCommittedSqlParserWithSnapshot(
+      () => createSqlExecutionTargetSnapshot(selectedSql, { lineNumber: 1, column: 1 }),
+      () =>
+        coordinator.run(
+          original,
+          () => current,
+          async () => {
+            throw new Error('quick parser unavailable');
+          },
+          () => assert.fail('a failed parser must never commit'),
+        ),
+      (snapshot) => {
+        executions.push(resolveSqlExecutionTarget(snapshot, () => assert.fail('no stale cursor SQL')).sql);
+      },
+    );
+
+  assert.equal(await attempt('select 1'), true);
+  assert.equal(await attempt(''), false);
+  const obsolete = attempt('select 1');
+  current = { ...original, modelVersion: 2 };
+  assert.equal(await obsolete, false);
+  assert.deepEqual(executions, ['select 1']);
+}
+
 async function testExplicitSelectionWhenDocumentExceedsParserLimit() {
   const coordinator = new SqlParserRequestCoordinator();
   const scope = coordinator.createScope();
@@ -384,6 +414,16 @@ function testProductionExecutionPathsUseCommittedParserState() {
     'the immediate Monaco content event must invalidate stale parser state',
   );
   assert.match(editorSource, /onContentChange=\{handleImmediateContentChange\}/);
+  const immediate = editorSource.slice(
+    editorSource.indexOf('const handleImmediateContentChange'),
+    editorSource.indexOf('const handleValueChange'),
+  );
+  const delayed = editorSource.slice(
+    editorSource.indexOf('const handleValueChange'),
+    editorSource.indexOf('const handleCursorChange'),
+  );
+  assert.match(immediate, /handleSQLParser\(sql\)/, 'schedule before quick parse can cancel pending work');
+  assert.doesNotMatch(delayed, /setSqlTemp\(|handleSQLParser\(/, 'Monaco onChange must not restart parsing');
   assert.match(
     operationSource,
     /case SQLOptType\.EXECUTE_SINGLE_SQL:[\s\S]{0,160}handleExecuteSingleSQL\(typeof params === 'string'/,
@@ -444,6 +484,7 @@ void Promise.all([
   testStaleQuickParseCannotExecuteSharedStatement(),
   testToolbarCannotExecuteStatementAfterEditorInvalidation(),
   testDeferredExecutionUsesTriggerTimeSelectionAndCursor(),
+  testQuickParserFailureOnlyAllowsCurrentExplicitSelection(),
   testExplicitSelectionWhenDocumentExceedsParserLimit(),
   testProductionExecutionPathsUseCommittedParserState(),
 ])

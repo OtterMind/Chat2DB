@@ -923,6 +923,7 @@ const SQLEditorWithOperation = forwardRef<ISQLEditorWithOperationRef, ISQLEditor
         );
         return execute(target.sql);
       },
+      () => staticMessage.warning(i18n('common.placeholder.select', 'SQL')),
     );
   };
 
@@ -969,6 +970,7 @@ const SQLEditorWithOperation = forwardRef<ISQLEditorWithOperationRef, ISQLEditor
             setErrorMessage(error.errorMessage || '');
           });
       },
+      () => staticMessage.warning(i18n('common.placeholder.select', 'SQL')),
     );
   }, [props?.onExecuteSQL, dbInfo, dataSourceState]);
 

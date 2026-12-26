@@ -1,16 +1,18 @@
 import type { SqlExecutionTargetSnapshot } from './sqlExecutionTargetSnapshot';
 
 export type SqlParserRequestScope = symbol;
-export type SqlParserRequestStatus = 'committed' | 'stale' | 'too-large';
+export type SqlParserRequestStatus = 'committed' | 'stale' | 'too-large' | 'failed';
 
 export const isCommittedSqlParserRequest = (status: SqlParserRequestStatus) => status === 'committed';
 
 export async function runAfterCommittedSqlParser(
   parse: () => Promise<SqlParserRequestStatus>,
   execute: () => void | Promise<void>,
+  onUnavailable?: () => void,
 ): Promise<boolean> {
   const status = await parse();
   if (!isCommittedSqlParserRequest(status)) {
+    if (status !== 'stale') onUnavailable?.();
     return false;
   }
   await execute();
@@ -21,11 +23,14 @@ export async function runAfterCommittedSqlParserWithSnapshot(
   capture: () => SqlExecutionTargetSnapshot,
   parse: () => Promise<SqlParserRequestStatus>,
   execute: (snapshot: SqlExecutionTargetSnapshot) => void | Promise<void>,
+  onUnavailable?: () => void,
 ): Promise<boolean> {
   const snapshot = capture();
   const status = await parse();
   // An explicit selection is self-contained. Cursor execution still needs fresh statements.
-  if (status !== 'committed' && !(status === 'too-large' && snapshot.selectedSql.trim())) {
+  if (status === 'stale') return false;
+  if (status !== 'committed' && !snapshot.selectedSql.trim()) {
+    onUnavailable?.();
     return false;
   }
   await execute(snapshot);
@@ -80,11 +85,8 @@ export class SqlParserRequestCoordinator {
     let result: T;
     try {
       result = await request();
-    } catch (error) {
-      if (!this.isCurrent(generation, context, readCurrentContext())) {
-        return 'stale';
-      }
-      throw error;
+    } catch {
+      return this.isCurrent(generation, context, readCurrentContext()) ? 'failed' : 'stale';
     }
     if (!this.isCurrent(generation, context, readCurrentContext())) {
       return 'stale';
