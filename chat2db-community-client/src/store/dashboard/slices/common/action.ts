@@ -2,8 +2,10 @@ import { StateCreator } from 'zustand';
 import { DashboardStore } from '../../store';
 import { CommonState } from './initialState';
 import { DashboardDetailRequestOwner } from './dashboardDetailRequest';
+import type { IChartItem } from '@/typings';
 import { runDashboardRefresh } from './refreshCurrentDashboard';
 import {
+  createChart,
   createDashboard,
   deleteDashboard,
   getDashboardList,
@@ -13,7 +15,7 @@ import {
 } from '@/service/dashboard';
 import i18n from '@/i18n';
 import { staticMessage } from '@chat2db/ui';
-import { filterSchemaByChartIds } from '@/utils/dashboard';
+import { appendLayoutItems, filterSchemaByChartIds } from '@/utils/dashboard';
 
 export interface CommonAction {
   /** Set up Dashboard list */
@@ -33,6 +35,7 @@ export interface CommonAction {
   // Change the layout of the dashboard
   updateDashboardLayout: (layout: any) => void;
   getDashboardById: (id: number) => Promise<void>;
+  createDashboardChart: (chart: IChartItem) => Promise<number | undefined>;
   // Refresh the current report details page
   refreshCurrentDashboard: () => Promise<boolean>;
 }
@@ -105,14 +108,13 @@ export const createCommonAction: StateCreator<DashboardStore, [['zustand/devtool
   deleteDashboard: async (id) => {
     return deleteDashboard({ id }).then(() => {
       const dashboardList = get().dashboardList.filter((item) => item.id !== id);
-      set({
-        dashboardList: dashboardList,
-      });
-      // If you delete the currently selected dashboard
+      if (dashboardDetailRequestOwner.pendingId === id) dashboardDetailRequestOwner.invalidate();
+      // Falling back after deletion must not cancel a switch to another dashboard.
       const { currentDashboard } = get();
-      if (currentDashboard?.id === id) {
-        get().setCurrentDashboard(dashboardList[0]);
-      }
+      set({
+        dashboardList,
+        currentDashboard: currentDashboard?.id === id ? dashboardList[0] : currentDashboard,
+      });
       staticMessage.success(i18n('common.text.successfullyDelete'));
     });
   },
@@ -145,6 +147,26 @@ export const createCommonAction: StateCreator<DashboardStore, [['zustand/devtool
       () => getDashboardById({ id }),
       (dashboard) => set({ currentDashboard: dashboard }),
     );
+  },
+  createDashboardChart: async (chart) => {
+    const id = get().currentDashboard?.id;
+    if (id == null) return;
+    const chartId = await createChart(chart);
+    // A chart save is not a selection. Load its owner without taking over a pending switch.
+    const current = get().currentDashboard;
+    const owner = current?.id === id ? current : await getDashboardById({ id });
+    const chartIds = owner.chartIds || [];
+    const patch = {
+      id,
+      chartIds: [...chartIds, chartId],
+      schema: appendLayoutItems([chartId], { chartIds, schema: owner.schema || '' }),
+    };
+    await updateDashboard(patch);
+    set(({ currentDashboard, dashboardList }) => ({
+      currentDashboard: currentDashboard?.id === id ? { ...currentDashboard, ...patch } : currentDashboard,
+      dashboardList: dashboardList.map((item) => (item.id === id ? { ...item, ...patch } : item)),
+    }));
+    return chartId;
   },
   refreshCurrentDashboard: async () => {
     const currentDashboardId = get().currentDashboard?.id;

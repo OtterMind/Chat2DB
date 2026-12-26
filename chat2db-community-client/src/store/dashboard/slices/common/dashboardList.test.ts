@@ -131,6 +131,66 @@ test('an initial list response cannot take over a pending route selection', asyn
   assert.equal(store.getState().currentDashboard?.id, 2);
 });
 
+for (const switchFirst of [true, false]) {
+  test(`saving a new chart cannot undo a ${switchFirst ? 'completed' : 'pending'} dashboard switch`, async () => {
+    let created!: (id: number) => void;
+    let selected!: (item: IDashboardItem) => void;
+    const writes: IDashboardItem[] = [];
+    const owner = { ...dashboard(1), chartIds: [10] };
+    const { store } = createStore(async () => page([]), {
+      createChart: () => new Promise<number>((resolve) => {
+        created = resolve;
+      }),
+      getDashboardById: ({ id }) => id === 1 ? Promise.resolve(owner) : new Promise<IDashboardItem>((resolve) => {
+        selected = resolve;
+      }),
+      updateDashboard: async (patch) => {
+        writes.push(patch);
+        return true;
+      },
+    });
+    store.getState().setDashboardList([owner, dashboard(2)]);
+    store.getState().setCurrentDashboard(owner);
+    const save = store.getState().createDashboardChart({});
+    const selection = store.getState().getDashboardById(2);
+    if (switchFirst) {
+      selected(dashboard(2));
+      await selection;
+    }
+    created(20);
+    await save;
+    if (!switchFirst) {
+      selected(dashboard(2));
+      await selection;
+    }
+    assert.deepEqual(store.getState().currentDashboard, dashboard(2));
+    assert.equal(writes.length, 1);
+    assert.equal(writes[0].id, 1);
+    assert.deepEqual(writes[0].chartIds, [10, 20]);
+    assert.deepEqual(store.getState().dashboardList[0].chartIds, [10, 20]);
+  });
+}
+
+for (const deletedId of [1, 3]) {
+  test(`deleting ${deletedId} while switching from 1 to 3 invalidates only a deleted target`, async () => {
+    let respond!: (item: IDashboardItem) => void;
+    const pending = new Promise<IDashboardItem>((resolve) => {
+      respond = resolve;
+    });
+    const { store } = createStore(async () => page([]), {
+      deleteDashboard: async () => 'success',
+      getDashboardById: () => pending,
+    });
+    store.getState().setDashboardList([dashboard(1), dashboard(2), dashboard(3)]);
+    store.getState().setCurrentDashboard(dashboard(1));
+    const selection = store.getState().getDashboardById(3);
+    await store.getState().deleteDashboard(deletedId);
+    respond(dashboard(3));
+    await selection;
+    assert.equal(store.getState().currentDashboard?.id, deletedId === 3 ? 1 : 3);
+  });
+}
+
 test('a failed selection releases the visible dashboard for refresh and allows retry', async () => {
   let failed = false;
   const { store } = createStore(async () => page([]), {
