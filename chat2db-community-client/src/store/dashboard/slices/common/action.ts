@@ -1,6 +1,7 @@
 import { StateCreator } from 'zustand';
 import { DashboardStore } from '../../store';
 import { CommonState } from './initialState';
+import { DashboardDetailRequestOwner } from './dashboardDetailRequest';
 import { runDashboardRefresh } from './refreshCurrentDashboard';
 import {
   createDashboard,
@@ -13,9 +14,6 @@ import {
 import i18n from '@/i18n';
 import { staticMessage } from '@chat2db/ui';
 import { filterSchemaByChartIds } from '@/utils/dashboard';
-import { DashboardDetailRequestOwner } from './dashboardDetailRequest';
-
-const dashboardDetailRequestOwner = new DashboardDetailRequestOwner();
 
 export interface CommonAction {
   /** Set up Dashboard list */
@@ -39,6 +37,8 @@ export interface CommonAction {
   refreshCurrentDashboard: () => Promise<boolean>;
 }
 
+const dashboardDetailRequestOwner = new DashboardDetailRequestOwner();
+
 export const createCommonAction: StateCreator<DashboardStore, [['zustand/devtools', never]], [], CommonAction> = (
   set,
   get,
@@ -53,6 +53,7 @@ export const createCommonAction: StateCreator<DashboardStore, [['zustand/devtool
       const id = await createDashboard(dashboard);
       get().setSettingDashboard(undefined);
       const newDashboard = { ...dashboard, id };
+      dashboardDetailRequestOwner.invalidate();
       set({
         dashboardList: [newDashboard, ...get().dashboardList],
         currentDashboard: newDashboard,
