@@ -420,6 +420,32 @@ async function testSameLineExecutionTargets() {
   ] as SqlStatement[];
   assert.equal(findNearestSQL({ lineNumber: 2, column: 7 }, gap), gap[0]);
 
+  // MySQL counts code points before each token but uses UTF-16 for the final token's length.
+  const sql = "SELECT '😀';SELECT 2;";
+  const mysql = [
+    { ...first, sql: "SELECT '😀'", sqlEndColNum: 12 },
+    { ...second, sql: 'SELECT 2', sqlStartColNum: 12, sqlEndColNum: 20 },
+  ] as SqlStatement[];
+  const aligned = helpers.alignSqlStatementColumns(sql, mysql);
+  assert.equal(findSqlStatement({ lineNumber: 1, column: 12 }, aligned)?.sql, mysql[0].sql);
+  assert.equal(findNearestSQL({ lineNumber: 1, column: 13 }, aligned)?.sql, mysql[1].sql);
+  assert.equal(aligned[1].sqlEndColNum, 21);
+  assert.deepEqual(helpers.alignSqlStatementColumns(sql, aligned), aligned, 'UTF-16 columns stay unchanged');
+  const multilineSql = "SELECT\n'😀😀';SELECT 2;";
+  const twoRows = helpers.alignSqlStatementColumns(multilineSql, [
+    { ...mysql[0], sql: "SELECT\n'😀😀'", sqlEndRowNum: 2, sqlEndColNum: 7 },
+    { ...mysql[1], sqlStartRowNum: 2, sqlEndRowNum: 2, sqlStartColNum: 6, sqlEndColNum: 14 },
+  ]);
+  assert.equal(findNearestSQL({ lineNumber: 2, column: 7 }, twoRows), twoRows[0]);
+  assert.equal(twoRows[1].sqlStartColNum, 8);
+  const annotated = helpers.alignSqlStatementColumns('-- note\r\n' + sql, [
+    { ...mysql[1], sql: '-- note\nSELECT 2', comment: 'note', sqlStartRowNum: 2, sqlEndRowNum: 2 },
+  ]);
+  assert.equal(annotated[0].sqlStartColNum, 13);
+  assert.equal(annotated[0].sql, '-- note\nSELECT 2');
+  const transformed = { ...mysql[1], sql: 'SELECT something_else' };
+  assert.equal(helpers.alignSqlStatementColumns(sql, [transformed])[0], transformed);
+
   const selected = createSqlExecutionTargetSnapshot('SELECT 2', cursor);
   const executions: string[] = [];
   await runAfterCommittedSqlParser(
@@ -472,6 +498,7 @@ function testProductionExecutionPathsUseCommittedParserState() {
     'the immediate Monaco content event must invalidate stale parser state',
   );
   assert.match(editorSource, /onContentChange=\{handleImmediateContentChange\}/);
+  assert.match(editorSource, /const nextSqlStatementList = alignSqlStatementColumns\(sql, sqlStatementList \|\| \[\]\)/);
   const immediate = editorSource.slice(
     editorSource.indexOf('const handleImmediateContentChange'),
     editorSource.indexOf('const handleValueChange'),

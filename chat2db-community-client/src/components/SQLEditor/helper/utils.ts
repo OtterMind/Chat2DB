@@ -88,6 +88,41 @@ export function findNearestSQL(curPosition: monaco.IPosition, sqlStatementList: 
   return nearestStatement;
 }
 
+// Some parsers count Unicode code points before a token, while Monaco counts UTF-16 code units.
+// Check the actual source before converting: other parsers already return Monaco columns.
+export function alignSqlStatementColumns(sql: string, statements: SqlStatement[]) {
+  if (!/[\uD800-\uDBFF]/.test(sql)) return statements;
+  const source = sql.replace(/\r\n/g, '\n');
+  const lines = source.split('\n');
+  const lineStarts = [0];
+  const columns = new Map<number, number[]>();
+  lines.forEach((line, row) => {
+    lineStarts.push(lineStarts[row] + line.length + 1);
+    if (!/[\uD800-\uDBFF]/.test(line)) return;
+    const offsets = [0];
+    for (const char of line) offsets.push(offsets[offsets.length - 1] + char.length);
+    columns.set(row, offsets);
+  });
+
+  return statements.map((statement) => {
+    const row = statement.sqlStartRowNum - 1;
+    const endRow = statement.sqlEndRowNum - 1;
+    if (!columns.has(row) && !columns.has(endRow)) return statement;
+    const start = statement.sqlStartColNum - 1;
+    if (!statement.sql || !lines[row] || start < 0 || start >= lines[row].length) return statement;
+    const comment = statement.comment ? '-- ' + statement.comment + '\n' : '';
+    const text = (comment && statement.sql.startsWith(comment) ? statement.sql.slice(comment.length) : statement.sql)
+      .replace(/\r\n/g, '\n');
+    const offset = source.startsWith(text, lineStarts[row] + start) ? start : columns.get(row)?.[start];
+    if (offset === undefined || !source.startsWith(text, lineStarts[row] + offset)) return statement;
+    // The final token's length may already be in UTF-16, so derive the end from the match.
+    const end = lineStarts[row] + offset + text.length - lineStarts[endRow];
+    if (end < 0 || end > lines[endRow]?.length || !Number.isFinite(end)) return statement;
+    if (offset === start && end + 1 === statement.sqlEndColNum) return statement;
+    return { ...statement, sqlStartColNum: offset + 1, sqlEndColNum: end + 1 };
+  });
+}
+
 export const keyboardKey = (function () {
   if (osNow().isMac) {
     return {

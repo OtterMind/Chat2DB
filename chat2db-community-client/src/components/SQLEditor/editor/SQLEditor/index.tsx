@@ -25,7 +25,7 @@ import { ISqlEditorHintVO, MarkMessage, SqlStatement, StatementValidTypeEnum } f
 import { setModelMarkers } from '../../core/setModelMarkers';
 import { onHoverEditor } from '../../core/registerHoverProvider';
 import { EditorSetValueType, EditorSettings, SQLOptType } from '../../type';
-import { findNearestSQL, findSqlStatement } from '../../helper/utils';
+import { alignSqlStatementColumns, findNearestSQL, findSqlStatement } from '../../helper/utils';
 import HoverHelp, { HoverHelperInfo } from '../../components/HoverHelp';
 import { IContextMenuInfo } from '../SQLEditorWithOperation';
 import {
@@ -465,7 +465,7 @@ const SQLEditor = forwardRef<SQLEditorRef, SQLEditorProps>(
           }),
         (parser) => {
           const { sqlStatementList, markMessageList } = parser || {};
-          const nextSqlStatementList = sqlStatementList || [];
+          const nextSqlStatementList = alignSqlStatementColumns(sql, sqlStatementList || []);
           const nextMarkMessageList = markMessageList || [];
           sqlStatementListRef.current = nextSqlStatementList;
           markMessageListRef.current = nextMarkMessageList;
