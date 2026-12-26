@@ -446,6 +446,21 @@ async function testSameLineExecutionTargets() {
   const transformed = { ...mysql[1], sql: 'SELECT something_else' };
   assert.equal(helpers.alignSqlStatementColumns(sql, [transformed])[0], transformed);
 
+  // The raw column of SELECT 1 also matches a prefix of the previous SELECT 11.
+  const prefixSql = "SELECT '😀😀😀😀😀😀😀😀😀😀';SELECT 11;SELECT 1;SELECT 3;";
+  const prefixStatements = [
+    { ...first, sql: "SELECT '😀😀😀😀😀😀😀😀😀😀'", sqlEndColNum: 30 },
+    { ...second, sql: 'SELECT 11', sqlStartColNum: 21, sqlEndColNum: 30 },
+    { ...second, sql: 'SELECT 1', sqlStartColNum: 31, sqlEndColNum: 39 },
+    { ...second, sql: 'SELECT 3', sqlStartColNum: 40, sqlEndColNum: 48 },
+  ] as SqlStatement[];
+  const adjusted = helpers.alignSqlStatementColumns(prefixSql, prefixStatements);
+  const third = { lineNumber: 1, column: 41 };
+  assert.equal(findNearestSQL(third, adjusted)?.sql, 'SELECT 1');
+  assert.equal(findSqlStatement(third, adjusted)?.sql, 'SELECT 1');
+  assert.deepEqual(adjusted.map((item) => item.sqlStartColNum), [1, 31, 41, 50]);
+  assert.deepEqual(helpers.alignSqlStatementColumns(prefixSql, adjusted), adjusted);
+
   const selected = createSqlExecutionTargetSnapshot('SELECT 2', cursor);
   const executions: string[] = [];
   await runAfterCommittedSqlParser(

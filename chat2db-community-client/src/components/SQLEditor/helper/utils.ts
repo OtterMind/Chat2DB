@@ -104,6 +104,7 @@ export function alignSqlStatementColumns(sql: string, statements: SqlStatement[]
     columns.set(row, offsets);
   });
 
+  let previousEnd = 0;
   return statements.map((statement) => {
     const row = statement.sqlStartRowNum - 1;
     const endRow = statement.sqlEndRowNum - 1;
@@ -113,11 +114,18 @@ export function alignSqlStatementColumns(sql: string, statements: SqlStatement[]
     const comment = statement.comment ? '-- ' + statement.comment + '\n' : '';
     const text = (comment && statement.sql.startsWith(comment) ? statement.sql.slice(comment.length) : statement.sql)
       .replace(/\r\n/g, '\n');
-    const offset = source.startsWith(text, lineStarts[row] + start) ? start : columns.get(row)?.[start];
-    if (offset === undefined || !source.startsWith(text, lineStarts[row] + offset)) return statement;
+    // A repeated SQL prefix inside an earlier statement is not a second match.
+    const offset = [start, columns.get(row)?.[start]].find(
+      (candidate) =>
+        candidate !== undefined &&
+        lineStarts[row] + candidate >= previousEnd &&
+        source.startsWith(text, lineStarts[row] + candidate),
+    );
+    if (offset === undefined) return statement;
     // The final token's length may already be in UTF-16, so derive the end from the match.
     const end = lineStarts[row] + offset + text.length - lineStarts[endRow];
     if (end < 0 || end > lines[endRow]?.length || !Number.isFinite(end)) return statement;
+    previousEnd = lineStarts[endRow] + end;
     if (offset === start && end + 1 === statement.sqlEndColNum) return statement;
     return { ...statement, sqlStartColNum: offset + 1, sqlEndColNum: end + 1 };
   });
