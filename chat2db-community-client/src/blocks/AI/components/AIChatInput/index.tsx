@@ -5,6 +5,8 @@ import React, {
   ForwardedRef,
   useImperativeHandle,
   useEffect,
+  useLayoutEffect,
+  useMemo,
   useRef,
   useCallback,
 } from 'react';
@@ -25,7 +27,6 @@ import { useGlobalStore } from '@/store/global';
 import { useStyles } from './style';
 import { keyboardKey } from '@/utils';
 import { useAIStore } from '@/store/ai';
-import { ErrorCode } from '@/constants/request';
 
 import { TextAreaRef } from 'antd/es/input/TextArea';
 import { PageType } from '@/store/ai/slices/cascader/initialState';
@@ -43,6 +44,7 @@ import {
   type MentionTrigger,
   type SelectedMention,
 } from './mentionSelection';
+import { createMentionTableRequests } from './mentionTableRequestCoordinator';
 
 export interface SendParams {
   input: string;
@@ -129,10 +131,6 @@ const AIChatInput = forwardRef((props: ChatInputProps, ref: ForwardedRef<ChatInp
   const textareaRef = useRef<TextAreaRef>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const isComposingRef = useRef<boolean>(false); // IME input method combination status
-  const tableRequestSequenceRef = useRef(0);
-
-  // caches tables without search conditions
-  const tableListWithoutSearchKey = useRef<ITable[]>([]);
 
   const { mainPageActiveTab } = useGlobalStore((state) => ({
     mainPageActiveTab: state.mainPageActiveTab,
@@ -197,87 +195,32 @@ const AIChatInput = forwardRef((props: ChatInputProps, ref: ForwardedRef<ChatInp
     }, 0);
   }, [focusInput, prefillInputState?.token]);
 
-  useEffect(() => {
-    tableListWithoutSearchKey.current = [];
-    tableRequestSequenceRef.current += 1;
+  const mentionContext = cascaderDataMap[mainPageActiveTab];
+  const tableRequests = useMemo(
+    () =>
+      createMentionTableRequests(
+        mainPageActiveTab as PageType,
+        mentionContext,
+        sqlService,
+        setTableList,
+        clearCascaderData,
+      ),
+    [mainPageActiveTab, mentionContext, clearCascaderData],
+  );
+  const fetchTableList = useMemo(() => debounce((load: () => Promise<void>) => load(), 300), []);
+
+  useLayoutEffect(() => {
     setSelectedMentions([]);
     setMentionTrigger(null);
     setTableList([]);
-    if (cascaderDataMap[mainPageActiveTab]) {
-      fetchTableList(cascaderDataMap[mainPageActiveTab], '');
+    if (mentionContext?.dataSourceId) {
+      fetchTableList(tableRequests.begin(''));
     }
-  }, [cascaderDataMap[mainPageActiveTab]]);
-
-  const fetchTableList = useRef(
-    debounce(async (_contextInfo: IAICascaderData, searchKey: string, requestSequence?: number) => {
-      if (!_contextInfo) return;
-      if (requestSequence !== undefined && requestSequence !== tableRequestSequenceRef.current) return;
-      if ('dataSourceId' in _contextInfo && _contextInfo?.dataSourceId) {
-        if (!searchKey && tableListWithoutSearchKey.current.length) {
-          setTableList(tableListWithoutSearchKey.current);
-          return;
-        }
-        let res;
-        let viewRes;
-        try {
-          res = await sqlService.getTableList({
-            dataSourceId: _contextInfo.dataSourceId,
-            databaseName: _contextInfo.databaseName,
-            schemaName: _contextInfo.schemaName,
-            pageNo: 1,
-            pageSize: 1000,
-            searchKey,
-          });
-          viewRes = await sqlService.getViewList({
-            dataSourceId: _contextInfo.dataSourceId,
-            databaseName: _contextInfo.databaseName,
-            schemaName: _contextInfo.schemaName,
-            pageNo: 1,
-            pageSize: 1000,
-            searchKey,
-          });
-        } catch (error) {
-          if (requestSequence !== undefined && requestSequence !== tableRequestSequenceRef.current) return;
-          const requestError = error as { errorCode?: string };
-          if (
-            requestError.errorCode === 'QUERY_DATASOURCE_ERROR' ||
-            requestError.errorCode === ErrorCode.NeedLoggedIn
-          ) {
-            tableListWithoutSearchKey.current = [];
-            setTableList([]);
-            clearCascaderData(mainPageActiveTab as PageType);
-          }
-          return;
-        }
-
-        if (requestSequence !== undefined && requestSequence !== tableRequestSequenceRef.current) return;
-
-        const atTableList =
-          res.data?.map((s) => ({
-            ...s,
-            tableType: 'TABLE',
-          })) || [];
-
-        const atViewList =
-          viewRes.data?.map((s) => ({
-            ...s,
-            tableType: 'VIEW',
-          })) || [];
-
-        const list = [...atTableList, ...atViewList];
-
-        if (!searchKey) {
-          tableListWithoutSearchKey.current = list;
-        }
-
-        setTableList(list);
-      }
-    }, 300),
-  ).current;
-
-  useEffect(() => {
-    return () => fetchTableList.cancel();
-  }, []);
+    return () => {
+      tableRequests.invalidate();
+      fetchTableList.cancel();
+    };
+  }, [tableRequests, fetchTableList, mentionContext]);
 
   const handleSend = async (params?: SendParams) => {
     if (loading || attachmentLoading) return;
@@ -525,18 +468,15 @@ const AIChatInput = forwardRef((props: ChatInputProps, ref: ForwardedRef<ChatInp
   ) => {
     const nextTrigger = detectMentionTrigger(value, cursor);
     if (!nextTrigger) {
-      tableRequestSequenceRef.current += 1;
+      tableRequests.invalidate();
       setMentionTrigger(null);
       onTrigger(false);
       return;
     }
 
-    const requestSequence = tableRequestSequenceRef.current + 1;
-    tableRequestSequenceRef.current = requestSequence;
     setTableList([]);
     setMentionTrigger(nextTrigger);
-    const contextInfo = cascaderDataMap[mainPageActiveTab];
-    fetchTableList(contextInfo, nextTrigger.query, requestSequence);
+    fetchTableList(tableRequests.begin(nextTrigger.query));
     onTrigger(nextTrigger);
   };
 
@@ -578,7 +518,7 @@ const AIChatInput = forwardRef((props: ChatInputProps, ref: ForwardedRef<ChatInp
           };
           return upsertSelectedMention(previous, nextMention);
         });
-        tableRequestSequenceRef.current += 1;
+        tableRequests.invalidate();
         setMentionTrigger(null);
         window.setTimeout(() => {
           textarea?.focus();
