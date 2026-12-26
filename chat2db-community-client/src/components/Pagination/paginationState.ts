@@ -14,13 +14,13 @@ export interface IPaginationCountRequest {
   sequence: number;
 }
 
-export function getExactPaginationTotal(total: IResultConfig['total']): number | undefined {
+export function getExactPaginationTotal(total: IResultConfig['total'] | null | undefined): number | undefined {
   if (typeof total === 'number') {
     return Number.isFinite(total) ? total : undefined;
   }
 
   // The server returns an exact final-page total as a numeric string; only values ending in "+" are fuzzy.
-  const normalizedTotal = total.trim();
+  const normalizedTotal = total?.trim();
   if (!normalizedTotal) {
     return undefined;
   }
@@ -38,6 +38,8 @@ export function getPaginationQueryKey(
   const { executeSqlParams } = resultData;
   return JSON.stringify({
     originalSql: resultData.originalSql,
+    // The table browser keeps originalSql unchanged when applying a WHERE filter.
+    sql: executeSqlParams?.sql,
     dataSourceId: executeSqlParams?.dataSourceId,
     databaseName: executeSqlParams?.databaseName,
     schemaName: executeSqlParams?.schemaName,
@@ -107,6 +109,8 @@ export function resolvePaginationTotal(
   latestFuzzyTotal: string,
   preserveExactTotal = true,
 ): IResultConfig['total'] {
-  const exactTotal = getExactPaginationTotal(currentTotal);
-  return preserveExactTotal && exactTotal !== undefined ? exactTotal : latestFuzzyTotal;
+  if (!preserveExactTotal || getExactPaginationTotal(latestFuzzyTotal) !== undefined) {
+    return latestFuzzyTotal;
+  }
+  return getExactPaginationTotal(currentTotal) ?? latestFuzzyTotal;
 }

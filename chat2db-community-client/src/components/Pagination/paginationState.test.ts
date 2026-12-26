@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { buildResultPageExecuteParams } from '@/blocks/SearchResult/components/ResultSet/pagination';
+import { composeResultQuery } from '@/blocks/SearchResult/components/ScreeningResult/queryComposer';
+import { normalizeViewTablePageResults, replaceViewTableResult } from '@/hooks/viewTablePagingModel';
+import type { IManageResultData } from '@/typings';
 import {
+  getExactPaginationTotal,
   isCurrentPaginationCountRequest,
   getPaginationQueryKey,
   isExpectedPaginationResponse,
@@ -77,10 +82,44 @@ test('a changed query replaces the previous exact total with its fuzzy total', (
   assert.equal(resolvePaginationTotal(100, '20+', false), '20+');
 });
 
+test('changing the table filter while resizing a page invalidates the original count', () => {
+  const originalSql = 'SELECT * FROM users';
+  const initial = { sql: originalSql, dataSourceId: 1, pageNo: 1, pageSize: 200 };
+  const before = { originalSql, executeSqlParams: initial } as IManageResultData;
+  const paging = { pageNo: 1, pageSize: 100 };
+  const request = { queryKey: getPaginationQueryKey(before), ...paging };
+  const sql = composeResultQuery({ originalSql, filterValue: 'active = 1' });
+  const params = buildResultPageExecuteParams(initial, paging, sql);
+  const response = { ...paging, sql, fuzzyTotal: '3', hasNextPage: false } as IManageResultData;
+  const [page] = normalizeViewTablePageResults([response], params);
+  const [after] = replaceViewTableResult([before], page);
+
+  assert.equal(after.originalSql, originalSql);
+  assert.equal(after.executeSqlParams?.sql, sql);
+  const preserve = isExpectedPaginationResponse(request, getPaginationQueryKey(after), after);
+  assert.equal(preserve, false);
+  assert.equal(resolvePaginationTotal(300, '100+', preserve), '100+');
+  const total = resolvePaginationTotal(300, after.fuzzyTotal, preserve);
+  assert.equal(total, '3');
+  assert.equal(isPaginationNavigationDisabled({ ...paging, total, hasNextPage: false }, 'next'), true);
+});
+
+test('a fresh exact total overrides a cached count even for the same query', () => {
+  assert.equal(resolvePaginationTotal(300, '3'), '3');
+  assert.equal(resolvePaginationTotal(300, '0'), '0');
+});
+
+test('missing totals are not exact counts', () => {
+  for (const total of [undefined, null, '', '  ']) {
+    assert.equal(getExactPaginationTotal(total), undefined);
+  }
+});
+
 test('the pagination query key ignores page changes but isolates SQL and connection changes', () => {
   const baseResult = {
     originalSql: 'SELECT * FROM users',
     executeSqlParams: {
+      sql: 'SELECT * FROM users',
       dataSourceId: 1,
       databaseName: 'app',
       schemaName: 'public',
