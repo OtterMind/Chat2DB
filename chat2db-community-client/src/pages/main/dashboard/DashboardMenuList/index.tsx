@@ -115,8 +115,10 @@ const DashboardMenuList: FC<DashboardMenuListProps> = (props) => {
                         openUnifiedConfirmationModal({
                           title: i18n('common.text.deleteConfirmTitle'),
                           content: i18n('dashboard.delete.confirm'),
-                          onOk: () => {
-                            return deleteDashboard(t.id!);
+                          onOk: async () => {
+                            await deleteDashboard(t.id!);
+                            const currentId = useDashboardStore.getState().currentDashboard?.id;
+                            setSelectedId((selected) => (selected === t.id ? currentId : selected));
                           },
                         });
                       }}

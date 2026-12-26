@@ -171,6 +171,63 @@ for (const switchFirst of [true, false]) {
   });
 }
 
+for (const failFirst of [false, true]) {
+  test(`chart saves use the latest committed layout after a ${failFirst ? 'failed' : 'successful'} save`, async () => {
+    let finish!: () => void;
+    const saving = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    let chartId = 20;
+    const writes: IDashboardItem[] = [];
+    const { store } = createStore(async () => page([]), {
+      createChart: async () => chartId++,
+      updateDashboard: async (patch) => {
+        writes.push(patch);
+        if (writes.length === 1) {
+          await saving;
+          if (failFirst) throw new Error('offline');
+        }
+        return true;
+      },
+    });
+    store.getState().setCurrentDashboard({ ...dashboard(1), chartIds: [10] });
+    const first = store.getState().createDashboardChart({});
+    const second = store.getState().createDashboardChart({});
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    const pendingWrites = writes.length;
+    finish();
+    if (failFirst) await assert.rejects(first, /offline/);
+    else await first;
+    await second;
+    const expected = failFirst ? [10, 21] : [10, 20, 21];
+    assert.deepEqual(writes[1].chartIds, expected);
+    assert.deepEqual(store.getState().currentDashboard?.chartIds, expected);
+    assert.deepEqual(JSON.parse(writes[1].schema!).map(({ i }) => Number(i)), expected);
+    assert.equal(pendingWrites, 1);
+  });
+}
+
+test('a slow chart save does not block saves on other dashboards', async () => {
+  let finish!: (ok: boolean) => void;
+  const saving = new Promise<boolean>((resolve) => {
+    finish = resolve;
+  });
+  let chartId = 20;
+  const { store } = createStore(async () => page([]), {
+    createChart: async () => chartId++,
+    updateDashboard: async ({ id }) => (id === 1 ? saving : true),
+  });
+  store.getState().setCurrentDashboard(dashboard(1));
+  const first = store.getState().createDashboardChart({});
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  store.getState().setCurrentDashboard(dashboard(2));
+  await store.getState().createDashboardChart({});
+  assert.deepEqual(store.getState().currentDashboard?.chartIds, [21]);
+  finish(true);
+  await first;
+  assert.deepEqual(store.getState().currentDashboard?.chartIds, [21]);
+});
+
 for (const deletedId of [1, 3]) {
   test(`deleting ${deletedId} while switching from 1 to 3 invalidates only a deleted target`, async () => {
     let respond!: (item: IDashboardItem) => void;

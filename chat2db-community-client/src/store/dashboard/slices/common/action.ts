@@ -41,6 +41,7 @@ export interface CommonAction {
 }
 
 const dashboardDetailRequestOwner = new DashboardDetailRequestOwner();
+const chartSaves = new Map<number, Promise<void>>();
 
 export const createCommonAction: StateCreator<DashboardStore, [['zustand/devtools', never]], [], CommonAction> = (
   set,
@@ -152,21 +153,31 @@ export const createCommonAction: StateCreator<DashboardStore, [['zustand/devtool
     const id = get().currentDashboard?.id;
     if (id == null) return;
     const chartId = await createChart(chart);
-    // A chart save is not a selection. Load its owner without taking over a pending switch.
-    const current = get().currentDashboard;
-    const owner = current?.id === id ? current : await getDashboardById({ id });
-    const chartIds = owner.chartIds || [];
-    const patch = {
-      id,
-      chartIds: [...chartIds, chartId],
-      schema: appendLayoutItems([chartId], { chartIds, schema: owner.schema || '' }),
+    // Saving replaces the whole layout. Read it only after the prior save for this dashboard settles.
+    const save = async () => {
+      const current = get().currentDashboard;
+      const owner = current?.id === id ? current : await getDashboardById({ id });
+      const chartIds = owner.chartIds || [];
+      const patch = {
+        id,
+        chartIds: [...chartIds, chartId],
+        schema: appendLayoutItems([chartId], { chartIds, schema: owner.schema || '' }),
+      };
+      await updateDashboard(patch);
+      set(({ currentDashboard, dashboardList }) => ({
+        currentDashboard: currentDashboard?.id === id ? { ...currentDashboard, ...patch } : currentDashboard,
+        dashboardList: dashboardList.map((item) => (item.id === id ? { ...item, ...patch } : item)),
+      }));
     };
-    await updateDashboard(patch);
-    set(({ currentDashboard, dashboardList }) => ({
-      currentDashboard: currentDashboard?.id === id ? { ...currentDashboard, ...patch } : currentDashboard,
-      dashboardList: dashboardList.map((item) => (item.id === id ? { ...item, ...patch } : item)),
-    }));
-    return chartId;
+    const previous = chartSaves.get(id);
+    const saving = previous ? previous.then(save, save) : save();
+    chartSaves.set(id, saving);
+    try {
+      await saving;
+      return chartId;
+    } finally {
+      if (chartSaves.get(id) === saving) chartSaves.delete(id);
+    }
   },
   refreshCurrentDashboard: async () => {
     const currentDashboardId = get().currentDashboard?.id;
