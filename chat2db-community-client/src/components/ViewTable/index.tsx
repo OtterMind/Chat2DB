@@ -6,7 +6,7 @@ import { processResultDataList } from '@/utils/database';
 import { IExecuteSqlParams, IManageResultData, IViewTableParams } from '@/typings';
 import useViewTable from '@/hooks/useViewTable';
 import useViewTablePaging from '@/hooks/useViewTablePaging';
-import { replaceViewTableResult, runViewTablePage } from '@/hooks/viewTablePagingModel';
+import { runViewTablePage, settleViewTablePage } from '@/hooks/viewTablePagingModel';
 import SqlExecutionLoading from '@/components/SqlExecutionLoading';
 import { useStyles } from './style';
 import { beginLatestRequest, invalidateLatestRequest, isLatestRequest } from '@/utils/latestRequest';
@@ -90,9 +90,7 @@ const ViewTable = memo<IProps>((props) => {
         return;
       }
       const page = await runViewTablePage(requestGenerationRef, () => executePage(executeSqlParams, confirmed));
-      if (page) {
-        setResultDataList((current) => replaceViewTableResult(current, page, confirmed));
-      }
+      setResultDataList((current) => settleViewTablePage(current, page, confirmed));
     },
     [executePage],
   );

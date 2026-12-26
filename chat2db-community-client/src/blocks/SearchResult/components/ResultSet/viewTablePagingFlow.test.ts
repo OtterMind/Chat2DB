@@ -10,6 +10,7 @@ import {
   reduceViewTablePagingEvent,
   replaceViewTableResult,
   runViewTablePage,
+  settleViewTablePage,
   type ViewTablePagingTransition,
 } from '@/hooks/viewTablePagingModel';
 import { beginLatestRequest, invalidateLatestRequest } from '@/utils/latestRequest';
@@ -155,8 +156,7 @@ test('table browse flows from the initial response through filtered 50000-row st
   assert.equal(transition.completedResult?.pageSize, 50_000);
   assert.equal(transition.completedResult?.executeSqlParams?.sql, filteredSql);
 
-  const replacedResults = replaceViewTableResult([initialResult], transition.completedResult!, initialResult);
-  assert.ok(replacedResults);
+  const replacedResults = replaceViewTableResult([initialResult], transition.completedResult!);
   assert.equal(replacedResults[0].uuid, initialUuid, 'completion preserves the mounted result identity');
   assert.equal(replacedResults[0].originalSql, BASE_SQL, 'completion preserves the original table query');
   const nextSortedSql = composeResultQuery({
@@ -267,6 +267,13 @@ test('a cancelled table browse republishes the confirmed page without buffered p
   assert.deepEqual(transition.completedResult?.dataList, [[{ value: 'confirmed-row' }]]);
 });
 
+test('page replacement preserves the two-argument API with or without a mounted table', () => {
+  const current = result({ uuid: 'mounted' });
+  const page = result({ uuid: 'incoming', pageNo: 2 });
+  assert.equal(replaceViewTableResult([current], page)[0].uuid, 'mounted');
+  assert.equal(replaceViewTableResult(undefined, page)[0].uuid, 'incoming');
+});
+
 test('cancelling a pre-import page must not overwrite a refresh of the same table', () => {
   const params = { sql: BASE_SQL, dataSourceId: 42, pageNo: 2 };
   const confirmed = result({ uuid: 'before', dataList: [[{ value: 'old' }]] as any });
@@ -278,8 +285,9 @@ test('cancelling a pre-import page must not overwrite a refresh of the same tabl
   );
 
   assert.ok(cancelled.completedResult);
-  assert.equal(replaceViewTableResult(refreshed, cancelled.completedResult, confirmed), refreshed);
-  const [rolledBack] = replaceViewTableResult([confirmed], cancelled.completedResult, confirmed)!;
+  assert.equal(settleViewTablePage(refreshed, cancelled.completedResult, confirmed), refreshed);
+  assert.equal(settleViewTablePage(refreshed, undefined, confirmed), refreshed);
+  const [rolledBack] = settleViewTablePage([confirmed], cancelled.completedResult, confirmed)!;
   assert.notEqual(rolledBack, confirmed);
   assert.deepEqual(rolledBack, confirmed);
 });
@@ -288,8 +296,26 @@ test('an old page completion cannot replace another table or a cleared result', 
   const confirmed = result({ uuid: 'table-a' });
   const [page] = normalizeViewTablePageResults([result({ pageNo: 2 })], { sql: BASE_SQL, dataSourceId: 42 });
   const other = [result({ uuid: 'table-b', originalSql: 'SELECT * FROM app.other' })];
-  assert.equal(replaceViewTableResult(other, page, confirmed), other);
-  assert.equal(replaceViewTableResult(undefined, page, confirmed), undefined);
+  assert.equal(settleViewTablePage(other, page, confirmed), other);
+  assert.equal(settleViewTablePage(undefined, page, confirmed), undefined);
+});
+
+test('when a reload also fails, stale paging still resets the optimistic page number', async () => {
+  const generation = { current: 1 };
+  const confirmed = result({ uuid: 'table-a', pageNo: 1 });
+  for (const execute of [
+    () => Promise.resolve({ ...confirmed }),
+    () => Promise.reject(new Error('old page failed')),
+    () => Promise.resolve(result({ pageNo: 2 })),
+  ]) {
+    const paging = runViewTablePage(generation, execute);
+    beginLatestRequest(generation);
+    // The reload failed and left the confirmed rows mounted.
+    const [next] = settleViewTablePage([confirmed], await paging, confirmed)!;
+    assert.notEqual(next, confirmed, 'publish a new object to reset the toolbar');
+    assert.equal(next.pageNo, 1);
+    assert.equal(next.dataList, confirmed.dataList);
+  }
 });
 
 test('a new table load supersedes pending page results and failures, not current failures', async () => {
@@ -326,7 +352,7 @@ test('a failed filter keeps the mounted table and allows a corrected query to re
     2,
   );
   assert.ok(corrected.completedResult);
-  const [replaced] = replaceViewTableResult([initialResult], corrected.completedResult, initialResult)!;
+  const [replaced] = replaceViewTableResult([initialResult], corrected.completedResult);
   assert.equal(replaced.uuid, initialResult.uuid);
   assert.equal(replaced.originalSql, BASE_SQL);
   assert.deepEqual(replaced.dataList, [[{ value: '1' }]]);

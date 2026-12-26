@@ -123,14 +123,23 @@ export async function runViewTablePage(
   }
 }
 
-export function replaceViewTableResult(
+export function settleViewTablePage(
   current: IManageResultData[] | undefined,
-  pagedResult: IManageResultData,
+  page: IManageResultData | undefined,
   confirmedResult: IManageResultData,
 ) {
   const currentResult = current?.[0];
   // A new table load always receives a fresh UUID, even for the same SQL.
   if (!currentResult || currentResult.uuid !== confirmedResult.uuid) return current;
+  // If the reload also failed, reset the optimistic toolbar on the rows still mounted.
+  return replaceViewTableResult(current, page ?? currentResult);
+}
+
+export function replaceViewTableResult(
+  current: IManageResultData[] | undefined,
+  pagedResult: IManageResultData,
+) {
+  const currentResult = current?.[0];
   const baseQuerySql = currentResult?.originalSql || currentResult?.sql || currentResult?.executeSqlParams?.sql;
 
   return [
