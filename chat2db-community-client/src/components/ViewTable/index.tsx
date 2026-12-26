@@ -6,7 +6,7 @@ import { processResultDataList } from '@/utils/database';
 import { IExecuteSqlParams, IManageResultData, IViewTableParams } from '@/typings';
 import useViewTable from '@/hooks/useViewTable';
 import useViewTablePaging from '@/hooks/useViewTablePaging';
-import { replaceViewTableResult } from '@/hooks/viewTablePagingModel';
+import { runViewTablePage, settleViewTablePage } from '@/hooks/viewTablePagingModel';
 import SqlExecutionLoading from '@/components/SqlExecutionLoading';
 import { useStyles } from './style';
 import { beginLatestRequest, invalidateLatestRequest, isLatestRequest } from '@/utils/latestRequest';
@@ -29,8 +29,7 @@ const ViewTable = memo<IProps>((props) => {
     executeSQL: executeInitialTable,
     stopExecuteSQL: stopInitialTable,
   } = useViewTable();
-  const { resultData: pagedResultData, executing: pagingExecuting, executePage, stopExecuteSQL: stopPaging } =
-    useViewTablePaging();
+  const { executing: pagingExecuting, executePage, stopExecuteSQL: stopPaging } = useViewTablePaging();
   // The workspace tab layer keeps every open tab mounted and rebuilds the tab
   // bodies whenever unrelated workspace state changes, so `viewTableParams` is a
   // new object on most parent renders. Loading is keyed on the table identity
@@ -85,18 +84,13 @@ const ViewTable = memo<IProps>((props) => {
     return () => window.removeEventListener(IMPORT_TARGET_TABLE_REFRESH_EVENT, handleImportRefresh);
   }, [refreshCurrentTable, viewTableTargetKey]);
 
-  useEffect(() => {
-    if (pagedResultData) {
-      setResultDataList((current) => replaceViewTableResult(current, pagedResultData));
-    }
-  }, [pagedResultData]);
-
   const handleResultPagingChange = useCallback(
-    (_resultData: IManageResultData, executeSqlParams: IExecuteSqlParams) => {
+    async (confirmed: IManageResultData, executeSqlParams: IExecuteSqlParams) => {
       if (executeSqlParams.dataSourceId == null || !executeSqlParams.sql) {
         return;
       }
-      return executePage(executeSqlParams);
+      const page = await runViewTablePage(requestGenerationRef, () => executePage(executeSqlParams, confirmed));
+      setResultDataList((current) => settleViewTablePage(current, page, confirmed));
     },
     [executePage],
   );
