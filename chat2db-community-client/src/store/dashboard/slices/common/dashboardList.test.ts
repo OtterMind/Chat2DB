@@ -93,6 +93,63 @@ test('initial detail failure allows a retry and explicit refresh still reports e
   await assert.rejects(store.getState().refreshCurrentDashboard(), /offline/);
 });
 
+test('refreshing the visible dashboard cannot take over a pending selection', async () => {
+  let respond!: (item: IDashboardItem) => void;
+  const pending = new Promise<IDashboardItem>((resolve) => {
+    respond = resolve;
+  });
+  const requests: number[] = [];
+  const { store } = createStore(async () => page([]), {
+    getDashboardById: async ({ id }) => {
+      requests.push(id);
+      return id === 2 ? pending : dashboard(id);
+    },
+  });
+  store.getState().setCurrentDashboard(dashboard(1));
+  const selection = store.getState().getDashboardById(2);
+  const refreshed = await store.getState().refreshCurrentDashboard();
+  respond(dashboard(2));
+  await selection;
+  assert.equal(store.getState().currentDashboard?.id, 2);
+  assert.equal(refreshed, false);
+  assert.deepEqual(requests, [2]);
+});
+
+test('an initial list response cannot take over a pending route selection', async () => {
+  let respond!: (item: IDashboardItem) => void;
+  const pending = new Promise<IDashboardItem>((resolve) => {
+    respond = resolve;
+  });
+  const { store } = createStore(async () => page([dashboard(1)]), {
+    getDashboardById: async ({ id }) => (id === 2 ? pending : dashboard(id)),
+  });
+  const list = store.getState().queryDashboardList();
+  const selection = store.getState().getDashboardById(2);
+  await list;
+  respond(dashboard(2));
+  await selection;
+  assert.equal(store.getState().currentDashboard?.id, 2);
+});
+
+test('a failed selection releases the visible dashboard for refresh and allows retry', async () => {
+  let failed = false;
+  const { store } = createStore(async () => page([]), {
+    getDashboardById: async ({ id }) => {
+      if (id === 2 && !failed) {
+        failed = true;
+        throw new Error('offline');
+      }
+      return dashboard(id);
+    },
+  });
+  store.getState().setCurrentDashboard(dashboard(1));
+  await assert.rejects(store.getState().getDashboardById(2), /offline/);
+  assert.equal(await store.getState().refreshCurrentDashboard(), true);
+  assert.equal(store.getState().currentDashboard?.id, 1);
+  await store.getState().getDashboardById(2);
+  assert.equal(store.getState().currentDashboard?.id, 2);
+});
+
 test('concurrent list entry points request each page only once', async () => {
   let resolve!: (value: DashboardPage) => void;
   const pending = new Promise<DashboardPage>((done) => {

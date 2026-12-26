@@ -1,16 +1,22 @@
 export class DashboardDetailRequestOwner {
-  private generation = 0;
+  private pending?: { id: number };
 
-  invalidate() {
-    this.generation += 1;
+  get pendingId() {
+    return this.pending?.id;
   }
 
-  async run<T>(request: () => Promise<T>, commit: (result: T) => void): Promise<void> {
-    const generation = this.generation + 1;
-    this.generation = generation;
-    const result = await request();
-    if (this.generation === generation) {
-      commit(result);
+  invalidate() {
+    this.pending = undefined;
+  }
+
+  async run<T>(id: number, request: () => Promise<T>, commit: (result: T) => void): Promise<void> {
+    const pending = { id };
+    this.pending = pending;
+    try {
+      const result = await request();
+      if (this.pending === pending) commit(result);
+    } finally {
+      if (this.pending === pending) this.invalidate();
     }
   }
 }

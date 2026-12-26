@@ -26,8 +26,8 @@ async function testLatestDashboardDetailOwnsCurrentState() {
     currentDashboard = dashboard;
   };
 
-  const firstLoad = owner.run(() => firstRequest.promise, commit);
-  const latestLoad = owner.run(() => latestRequest.promise, commit);
+  const firstLoad = owner.run(1, () => firstRequest.promise, commit);
+  const latestLoad = owner.run(2, () => latestRequest.promise, commit);
   latestRequest.resolve({ id: 2 });
   await latestLoad;
   assert.equal(currentDashboard?.id, 2);
@@ -42,6 +42,7 @@ async function testDirectSelectionInvalidatesPendingDetail() {
   const request = deferred<{ id: number }>();
   let currentDashboard: { id: number } | null = null;
   const load = owner.run(
+    1,
     () => request.promise,
     (dashboard) => {
       currentDashboard = dashboard;
@@ -56,11 +57,26 @@ async function testDirectSelectionInvalidatesPendingDetail() {
   assert.equal(currentDashboard.id, 2, 'a direct selection must not be overwritten by an older request');
 }
 
+async function testStaleCompletionCannotReleaseANewerLoadOfTheSameDashboard() {
+  const owner = new DashboardDetailRequestOwner();
+  const latest = deferred<string>();
+  const results: string[] = [];
+  const firstLoad = owner.run(1, async () => 'old', (result) => results.push(result));
+  const latestLoad = owner.run(1, () => latest.promise, (result) => results.push(result));
+  await firstLoad;
+  assert.equal(owner.pendingId, 1);
+  latest.resolve('new');
+  await latestLoad;
+  assert.equal(owner.pendingId, undefined);
+  assert.deepEqual(results, ['new']);
+}
+
 async function testLatestFailureStillInvalidatesOlderSuccess() {
   const owner = new DashboardDetailRequestOwner();
   const olderRequest = deferred<{ id: number }>();
   let currentDashboard: { id: number } | null = null;
   const olderLoad = owner.run(
+    1,
     () => olderRequest.promise,
     (dashboard) => {
       currentDashboard = dashboard;
@@ -69,6 +85,7 @@ async function testLatestFailureStillInvalidatesOlderSuccess() {
   const latestError = new Error('latest request failed');
   await assert.rejects(
     owner.run(
+      2,
       () => Promise.reject(latestError),
       () => undefined,
     ),
@@ -83,6 +100,7 @@ async function testLatestFailureStillInvalidatesOlderSuccess() {
 void Promise.all([
   testLatestDashboardDetailOwnsCurrentState(),
   testDirectSelectionInvalidatesPendingDetail(),
+  testStaleCompletionCannotReleaseANewerLoadOfTheSameDashboard(),
   testLatestFailureStillInvalidatesOlderSuccess(),
 ])
   .then(() => console.log('Dashboard detail request ownership tests passed'))
