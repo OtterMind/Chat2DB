@@ -12,8 +12,9 @@ import org.apache.commons.lang3.StringUtils;
 
 import java.sql.Connection;
 import java.sql.SQLException;
-import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import static ai.chat2db.plugin.snowflake.constant.SnowflakeDBManagerConstants.*;
 public class SnowflakeDBManager extends DefaultDBManager implements IDbManager {
@@ -23,41 +24,43 @@ public class SnowflakeDBManager extends DefaultDBManager implements IDbManager {
     private static final String QUERY_RESULT_FORMAT_PROPERTY = "JDBC_QUERY_RESULT_FORMAT";
     private static final String QUERY_RESULT_FORMAT_JSON = "JSON";
 
-
-
-
     @Override
-    public Connection getConnection(ConnectInfo connectInfo) {
-        connectInfo.setExtendInfo(prepareExtendInfo(connectInfo));
-        return super.getConnection(connectInfo);
-    }
-
-    static List<KeyValue> prepareExtendInfo(ConnectInfo connectInfo) {
+    protected Map<String, Object> getJdbcConnectionProperties(ConnectInfo connectInfo) {
         List<KeyValue> configuredExtendInfo = connectInfo.getExtendInfo();
         if ((configuredExtendInfo == null || configuredExtendInfo.isEmpty()) && connectInfo.getDriverConfig() != null) {
             configuredExtendInfo = connectInfo.getDriverConfig().getExtendInfo();
         }
-        List<KeyValue> extendInfo = configuredExtendInfo == null
-                ? new ArrayList<>()
-                : new ArrayList<>(configuredExtendInfo);
-        replaceProperty(extendInfo, DATABASE_PROPERTY, connectInfo.getDatabaseName());
-        replaceProperty(extendInfo, SCHEMA_PROPERTY, connectInfo.getSchemaName());
-        replaceProperty(extendInfo, QUERY_RESULT_FORMAT_PROPERTY, QUERY_RESULT_FORMAT_JSON);
-        return extendInfo;
-    }
-
-    private static void replaceProperty(List<KeyValue> extendInfo, String propertyName, String propertyValue) {
-        extendInfo.removeIf(keyValue -> keyValue != null
-                && StringUtils.equalsIgnoreCase(propertyName, keyValue.getKey()));
-        if (StringUtils.isBlank(propertyValue)) {
-            return;
+        // Context selections apply to this connection only, never to the saved defaults.
+        Map<String, Object> properties = new LinkedHashMap<>();
+        if (configuredExtendInfo != null) {
+            for (KeyValue property : configuredExtendInfo) {
+                if (property != null) {
+                    properties.put(canonicalKey(property.getKey()), property.getValue());
+                }
+            }
         }
-        KeyValue keyValue = new KeyValue();
-        keyValue.setKey(propertyName);
-        keyValue.setValue(propertyValue);
-        extendInfo.add(keyValue);
+        if (StringUtils.isNotBlank(connectInfo.getDatabaseName())) {
+            properties.put(DATABASE_PROPERTY, connectInfo.getDatabaseName());
+        }
+        if (StringUtils.isNotBlank(connectInfo.getSchemaName())) {
+            properties.put(SCHEMA_PROPERTY, connectInfo.getSchemaName());
+        }
+        properties.put(QUERY_RESULT_FORMAT_PROPERTY, QUERY_RESULT_FORMAT_JSON);
+        return properties;
     }
 
+    private static String canonicalKey(String key) {
+        if (DATABASE_PROPERTY.equalsIgnoreCase(key)) {
+            return DATABASE_PROPERTY;
+        }
+        if (SCHEMA_PROPERTY.equalsIgnoreCase(key)) {
+            return SCHEMA_PROPERTY;
+        }
+        if (QUERY_RESULT_FORMAT_PROPERTY.equalsIgnoreCase(key)) {
+            return QUERY_RESULT_FORMAT_PROPERTY;
+        }
+        return key;
+    }
 
     @Override
     public void connectDatabase(Connection connection, String database) {

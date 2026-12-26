@@ -114,6 +114,10 @@ public class DefaultDBManager implements IDbManager {
     }
 
 
+    protected Map<String, Object> getJdbcConnectionProperties(ConnectInfo connectInfo) {
+        return connectInfo.getExtendMap();
+    }
+
     @Override
     public Connection getConnection(ConnectInfo connectInfo) {
         Connection connection = connectInfo.getConnection();
@@ -144,7 +148,7 @@ public class DefaultDBManager implements IDbManager {
             }
             url = JdbcUrlRewriter.withBatchRewrite(url);
             connection = JdbcDriverManager.getConnection(url, connectInfo.getUser(), connectInfo.getPassword(),
-                    driverConfig, connectInfo.getExtendMap());
+                    driverConfig, getJdbcConnectionProperties(connectInfo));
 
         } catch (Exception e1) {
             close(connection, session, ssh);
