@@ -14,8 +14,6 @@ public class Navicat11Cipher extends CommonCipher {
     private static byte[] IV;
 
     private static SecretKeySpec key;
-    private static Cipher encryptor;
-    private static Cipher decrypt;
 
     private static void initKey() {
         try {
@@ -28,19 +26,21 @@ public class Navicat11Cipher extends CommonCipher {
         }
     }
 
-    private static void initCipherEncrypt() {
+    private static Cipher newCipherEncrypt() {
         try {
-            encryptor = Cipher.getInstance("Blowfish/ECB/NoPadding");
+            Cipher encryptor = Cipher.getInstance("Blowfish/ECB/NoPadding");
             encryptor.init(Cipher.ENCRYPT_MODE, key);
+            return encryptor;
         } catch (Exception e) {
             throw new RuntimeException(e);
         }
     }
 
-    private static void initCipherDecrypt() {
+    private static Cipher newCipherDecrypt() {
         try {
-            decrypt = Cipher.getInstance("Blowfish/ECB/NoPadding");
+            Cipher decrypt = Cipher.getInstance("Blowfish/ECB/NoPadding");
             decrypt.init(Cipher.DECRYPT_MODE, key);
+            return decrypt;
         } catch (Exception e) {
             throw new RuntimeException(e);
         }
@@ -49,7 +49,7 @@ public class Navicat11Cipher extends CommonCipher {
     private static void initIV() {
         try {
             byte[] initVec = parseHexBinary("FFFFFFFFFFFFFFFF");
-            IV = encryptor.doFinal(initVec);
+            IV = newCipherEncrypt().doFinal(initVec);
         } catch (Exception e) {
             throw new RuntimeException(e);
         }
@@ -73,12 +73,11 @@ public class Navicat11Cipher extends CommonCipher {
 
     static {
         initKey();
-        initCipherEncrypt();
-        initCipherDecrypt();
         initIV();
     }
 
     private byte[] Encrypt(byte[] inData) {
+        Cipher encryptor = newCipherEncrypt();
         try {
             byte[] CV = Arrays.copyOf(IV, IV.length);
             byte[] ret = new byte[inData.length];
@@ -121,6 +120,8 @@ public class Navicat11Cipher extends CommonCipher {
     }
 
     private byte[] Decrypt(byte[] inData) {
+        Cipher decrypt = newCipherDecrypt();
+        Cipher encryptor = newCipherEncrypt();
         try {
             byte[] cv = Arrays.copyOf(IV, IV.length);
             byte[] ret = new byte[inData.length];
