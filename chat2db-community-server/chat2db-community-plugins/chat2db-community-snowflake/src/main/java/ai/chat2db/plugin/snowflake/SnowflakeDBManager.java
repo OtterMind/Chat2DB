@@ -12,38 +12,55 @@ import org.apache.commons.lang3.StringUtils;
 
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import static ai.chat2db.plugin.snowflake.constant.SnowflakeDBManagerConstants.*;
 public class SnowflakeDBManager extends DefaultDBManager implements IDbManager {
 
-
-
-
+    private static final String DATABASE_PROPERTY = "db";
+    private static final String SCHEMA_PROPERTY = "schema";
+    private static final String QUERY_RESULT_FORMAT_PROPERTY = "JDBC_QUERY_RESULT_FORMAT";
+    private static final String QUERY_RESULT_FORMAT_JSON = "JSON";
 
     @Override
-    public Connection getConnection(ConnectInfo connectInfo) {
-        List<KeyValue> extendInfo = connectInfo.getExtendInfo();
+    protected Map<String, Object> getJdbcConnectionProperties(ConnectInfo connectInfo) {
+        List<KeyValue> configuredExtendInfo = connectInfo.getExtendInfo();
+        if ((configuredExtendInfo == null || configuredExtendInfo.isEmpty()) && connectInfo.getDriverConfig() != null) {
+            configuredExtendInfo = connectInfo.getDriverConfig().getExtendInfo();
+        }
+        // Context selections apply to this connection only, never to the saved defaults.
+        Map<String, Object> properties = new LinkedHashMap<>();
+        if (configuredExtendInfo != null) {
+            for (KeyValue property : configuredExtendInfo) {
+                if (property != null) {
+                    properties.put(canonicalKey(property.getKey()), property.getValue());
+                }
+            }
+        }
         if (StringUtils.isNotBlank(connectInfo.getDatabaseName())) {
-            KeyValue keyValue = new KeyValue();
-            keyValue.setKey("db");
-            keyValue.setValue(connectInfo.getDatabaseName());
-            extendInfo.add(keyValue);
+            properties.put(DATABASE_PROPERTY, connectInfo.getDatabaseName());
         }
         if (StringUtils.isNotBlank(connectInfo.getSchemaName())) {
-            KeyValue keyValue = new KeyValue();
-            keyValue.setKey("schema");
-            keyValue.setValue(connectInfo.getSchemaName());
-            extendInfo.add(keyValue);
+            properties.put(SCHEMA_PROPERTY, connectInfo.getSchemaName());
         }
-        KeyValue keyValue = new KeyValue();
-        keyValue.setKey("JDBC_QUERY_RESULT_FORMAT");
-        keyValue.setValue("JSON");
-        extendInfo.add(keyValue);
-        connectInfo.setExtendInfo(extendInfo);
-        return super.getConnection(connectInfo);
+        properties.put(QUERY_RESULT_FORMAT_PROPERTY, QUERY_RESULT_FORMAT_JSON);
+        return properties;
     }
 
+    private static String canonicalKey(String key) {
+        if (DATABASE_PROPERTY.equalsIgnoreCase(key)) {
+            return DATABASE_PROPERTY;
+        }
+        if (SCHEMA_PROPERTY.equalsIgnoreCase(key)) {
+            return SCHEMA_PROPERTY;
+        }
+        if (QUERY_RESULT_FORMAT_PROPERTY.equalsIgnoreCase(key)) {
+            return QUERY_RESULT_FORMAT_PROPERTY;
+        }
+        return key;
+    }
 
     @Override
     public void connectDatabase(Connection connection, String database) {
