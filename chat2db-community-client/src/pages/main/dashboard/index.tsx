@@ -35,13 +35,15 @@ export default memo(() => {
 
   useEffect(() => {
     if (dashboardId) {
-      getDashboardById(Number(dashboardId));
-      return;
+      getDashboardById(dashboardId).catch(() => undefined);
     }
-    if (!dashboardList.length) {
+  }, [dashboardId, getDashboardById]);
+
+  useEffect(() => {
+    if (!dashboardId && !dashboardList.length) {
       queryDashboardList();
     }
-  }, [dashboardId, dashboardList.length, getDashboardById, queryDashboardList]);
+  }, [dashboardId, dashboardList.length, queryDashboardList]);
 
   if (isSharePage) {
     return <DashboardContent isShare={isSharePage} />;
