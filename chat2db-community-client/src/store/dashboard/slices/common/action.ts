@@ -156,8 +156,11 @@ export const createCommonAction: StateCreator<DashboardStore, [['zustand/devtool
       }));
     },
   ),
-  refreshCurrentDashboard: () => {
+  refreshCurrentDashboard: async () => {
     const currentDashboardId = get().currentDashboard?.id;
+    // The previous dashboard remains visible while the selected dashboard is loading.
+    const pendingId = dashboardDetailRequestOwner.pendingId;
+    if (pendingId != null && pendingId !== currentDashboardId) return false;
     return runDashboardRefresh(currentDashboardId, (dashboardId) => get().getDashboardById(dashboardId));
   },
 });
