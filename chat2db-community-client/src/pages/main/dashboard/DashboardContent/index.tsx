@@ -2,9 +2,8 @@ import EditorChartModal, { EditChartModalRef } from '@/blocks/BI/ChartCardBox/Ed
 import { chartDetailNormalization } from '@/blocks/BI/utils/dataTreating';
 import clientExtension from '@client-extension';
 import i18n from '@/i18n';
-import { createChart } from '@/service/dashboard';
+import type { IChartItem } from '@/typings';
 import { useDashboardStore } from '@/store/dashboard/store';
-import { appendLayoutItems } from '@/utils/dashboard';
 import { EditText, Empty, EmptyImage, Icon, IconButton } from '@chat2db/ui';
 import { useFullscreen } from 'ahooks';
 import { Flex, Popover } from 'antd';
@@ -26,7 +25,7 @@ export default memo<IProps>((props) => {
     dashboardList,
     dashboardListStatus,
     updateDashboard,
-    setCurrentDashboard,
+    createDashboardChart,
     setSettingDashboard,
     refreshCurrentDashboard,
   } = useDashboardStore((state) => ({
@@ -34,7 +33,7 @@ export default memo<IProps>((props) => {
     dashboardList: state.dashboardList,
     dashboardListStatus: state.dashboardListStatus,
     updateDashboard: state.updateDashboard,
-    setCurrentDashboard: state.setCurrentDashboard,
+    createDashboardChart: state.createDashboardChart,
     setSettingDashboard: state.setSettingDashboard,
     refreshCurrentDashboard: state.refreshCurrentDashboard,
   }));
@@ -66,24 +65,15 @@ export default memo<IProps>((props) => {
   };
 
   // Create a chart.
-  const handleCreateChart = (data) => {
+  const handleCreateChart = (data: IChartItem) => {
     if (!currentDashboard?.id) return;
-    createChart(chartDetailNormalization(data)).then((chartId) => {
-      const newDashboardDetail = {
-        ...currentDashboard,
-        schema: appendLayoutItems([chartId], {
-          chartIds: currentDashboard?.chartIds || [],
-          schema: currentDashboard?.schema || '',
-        }),
-        chartIds: [...(currentDashboard?.chartIds || []), chartId],
-      };
-      if (newDashboardDetail?.id) {
-        updateDashboard(newDashboardDetail).catch(() => undefined);
-      }
-      setCurrentDashboard(newDashboardDetail);
-      chartCardListRef.current?.setActiveChart(chartId);
-      createDashboardRef.current?.controlEditChartModal(false);
-    });
+    createDashboardChart(chartDetailNormalization(data))
+      .then((chartId) => {
+        if (chartId != null && useDashboardStore.getState().currentDashboard?.id === currentDashboard.id) {
+          chartCardListRef.current?.setActiveChart(chartId);
+        }
+      })
+      .catch(() => undefined);
   };
 
   const refreshChartList = () => {

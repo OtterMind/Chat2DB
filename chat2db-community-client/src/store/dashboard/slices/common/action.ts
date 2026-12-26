@@ -2,7 +2,9 @@ import { createDashboardChartDeleter, resolveDashboardMutationState } from './da
 import { StateCreator } from 'zustand';
 import { DashboardStore } from '../../store';
 import { CommonState } from './initialState';
+import { createDashboardChartSaver } from './dashboardChartSave';
 import { DashboardDetailRequestOwner } from './dashboardDetailRequest';
+import type { IChartItem } from '@/typings';
 import { runDashboardRefresh } from './refreshCurrentDashboard';
 import {
   createDashboard,
@@ -33,6 +35,7 @@ export interface CommonAction {
   // Change the layout of the dashboard
   updateDashboardLayout: (layout: any) => void;
   getDashboardById: (id: number) => Promise<void>;
+  createDashboardChart: (chart: IChartItem) => Promise<number | undefined>;
   // Refresh the current report details page
   refreshCurrentDashboard: () => Promise<boolean>;
 }
@@ -141,6 +144,18 @@ export const createCommonAction: StateCreator<DashboardStore, [['zustand/devtool
       },
     );
   },
+  createDashboardChart: createDashboardChartSaver(
+    () => get().currentDashboard,
+    (patch) => {
+      const { id } = patch;
+      // Keep a pending selection, but do not let its older layout undo a successful save.
+      dashboardDetailRequestOwner.recordSavedLayout(patch);
+      set(({ currentDashboard, dashboardList }) => ({
+        currentDashboard: currentDashboard?.id === id ? { ...currentDashboard, ...patch } : currentDashboard,
+        dashboardList: dashboardList.map((item) => (item.id === id ? { ...item, ...patch } : item)),
+      }));
+    },
+  ),
   refreshCurrentDashboard: () => {
     const currentDashboardId = get().currentDashboard?.id;
     return runDashboardRefresh(currentDashboardId, (dashboardId) => get().getDashboardById(dashboardId));
