@@ -217,6 +217,31 @@ test('a delayed removal keeps charts added to the owner before navigating away',
   assert.deepEqual(store.getState().currentDashboard, other);
 });
 
+test('switching dashboards during deletion keeps a chart pinned since the list was loaded', async () => {
+  const cached = { ...dashboard(1), chartIds: [10], schema: '[{"i":"10"}]' };
+  const pinned = { ...cached, chartIds: [10, 20], schema: '[{"i":"10"},{"i":"20","x":6}]' };
+  const other = dashboard(2);
+  const writes: IDashboardItem[] = [];
+  const { store } = createStore(async () => page([cached, other]), {
+    getDashboardById: async () => pinned,
+    deleteChart: async () => 'success',
+    updateDashboard: async (item) => {
+      writes.push(item);
+      return true;
+    },
+  });
+  await store.getState().queryDashboardList(1);
+  store.getState().setCurrentDashboard(cached);
+  await store.getState().refreshCurrentDashboard();
+  const deletion = store.getState().deleteChart(10);
+  store.getState().setCurrentDashboard(other);
+  await deletion;
+
+  assert.deepEqual(writes, [{ id: 1, chartIds: [20], schema: '[{"i":"20","x":6}]' }]);
+  assert.deepEqual(store.getState().dashboardList[0].chartIds, [20]);
+  assert.equal(store.getState().currentDashboard, other);
+});
+
 test('failed updates keep the settings open and leave the selected dashboard intact', async () => {
   const { store } = createStore(async () => page([]), {
     updateDashboard: async () => {

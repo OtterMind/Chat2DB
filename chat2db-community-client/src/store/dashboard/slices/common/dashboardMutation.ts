@@ -49,6 +49,7 @@ export function createDashboardChartDeleter({ current, lookup, remove, publish, 
     const owner = current();
     if (owner?.id == null) return;
     const { id } = owner;
+    const cached = lookup?.(id);
     const batch = pending.get(id) ?? { count: 0, removed: new Set<number>(), saved: Promise.resolve() };
     batch.count += 1;
     pending.set(id, batch);
@@ -56,10 +57,16 @@ export function createDashboardChartDeleter({ current, lookup, remove, publish, 
       await remove(chartId);
       batch.removed.add(chartId);
       const selected = current();
-      const latest = selected?.id === id ? selected : lookup?.(id);
-      const target = latest?.chartIds ? latest : owner;
-      const chartIds = target.chartIds?.filter((item) => !batch.removed.has(item));
-      const patch = { id, chartIds, schema: filterSchemaByChartIds(chartIds, target.schema) };
+      // A refresh after pinning updates the detail, not the list. Only use fields
+      // changed in the list since deletion started, never its older snapshot.
+      let { chartIds: ids, schema } = selected?.id === id ? selected : owner;
+      if (selected?.id !== id && cached) {
+        const latest = lookup?.(id);
+        if (latest?.chartIds && latest.chartIds !== cached.chartIds) ids = latest.chartIds;
+        if (latest?.schema != null && latest.schema !== cached.schema) schema = latest.schema;
+      }
+      const chartIds = ids?.filter((item) => !batch.removed.has(item));
+      const patch = { id, chartIds, schema: filterSchemaByChartIds(chartIds, schema) };
       publish(patch);
       // Each save replaces the chart list, so persist successful deletions in completion order.
       const saving = batch.saved.then(() => save(patch));
