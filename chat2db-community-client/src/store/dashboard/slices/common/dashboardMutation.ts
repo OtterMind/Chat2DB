@@ -63,6 +63,8 @@ export function createDashboardChartDeleter({ current, lookup, remove, publish, 
         const patch = { id, chartIds, schema: filterSchemaByChartIds(chartIds, target.schema) };
         publish(patch);
         await save(patch);
+        // A refresh may have started while this save was in flight.
+        publish(patch);
       });
     } finally {
       batch.count -= 1;

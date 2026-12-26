@@ -2,6 +2,7 @@ import { createDashboardChartDeleter, resolveDashboardMutationState } from './da
 import { StateCreator } from 'zustand';
 import { DashboardStore } from '../../store';
 import { CommonState } from './initialState';
+import { DashboardDetailRequestOwner } from './dashboardDetailRequest';
 import { runDashboardRefresh } from './refreshCurrentDashboard';
 import {
   createDashboard,
@@ -36,6 +37,8 @@ export interface CommonAction {
   refreshCurrentDashboard: () => Promise<boolean>;
 }
 
+const dashboardDetailRequestOwner = new DashboardDetailRequestOwner();
+
 export const createCommonAction: StateCreator<DashboardStore, [['zustand/devtools', never]], [], CommonAction> = (
   set,
   get,
@@ -50,6 +53,7 @@ export const createCommonAction: StateCreator<DashboardStore, [['zustand/devtool
       const id = await createDashboard(dashboard);
       get().setSettingDashboard(undefined);
       const newDashboard = { ...dashboard, id };
+      dashboardDetailRequestOwner.invalidate();
       set({
         dashboardList: [newDashboard, ...get().dashboardList],
         currentDashboard: newDashboard,
@@ -80,6 +84,7 @@ export const createCommonAction: StateCreator<DashboardStore, [['zustand/devtool
     }
   },
   setCurrentDashboard: async (dashboard) => {
+    dashboardDetailRequestOwner.invalidate();
     set({ currentDashboard: dashboard });
   },
   updateDashboard: async (dashboard) => {
@@ -112,7 +117,10 @@ export const createCommonAction: StateCreator<DashboardStore, [['zustand/devtool
     current: () => get().currentDashboard,
     lookup: (id) => get().dashboardList.find((item) => item.id === id),
     remove: (id) => deleteChart({ id }),
-    publish: (patch) => set(resolveDashboardMutationState(get().currentDashboard, get().dashboardList, patch)),
+    publish: (patch) => {
+      dashboardDetailRequestOwner.recordSavedLayout(patch);
+      set(resolveDashboardMutationState(get().currentDashboard, get().dashboardList, patch));
+    },
     save: updateDashboard,
   }),
   getDashboardById: (id) => {
@@ -121,13 +129,17 @@ export const createCommonAction: StateCreator<DashboardStore, [['zustand/devtool
     //   history.pushState(null, '', `/dashboard/${id}`);
     // }
     // set({ currentDashboard: null });
-    return getDashboardById({ id }).then((dashboard) => {
-      // A later deletion may still need this detail after the user switches dashboards.
-      set(({ dashboardList }) => ({
-        currentDashboard: dashboard,
-        dashboardList: dashboardList.map((item) => (item.id === id ? dashboard : item)),
-      }));
-    });
+    return dashboardDetailRequestOwner.run(
+      id,
+      () => getDashboardById({ id }),
+      (dashboard, layout) => {
+        const detail = layout ? { ...dashboard, ...layout } : dashboard;
+        set(({ dashboardList }) => ({
+          currentDashboard: detail,
+          dashboardList: dashboardList.map((item) => (item.id === id ? detail : item)),
+        }));
+      },
+    );
   },
   refreshCurrentDashboard: () => {
     const currentDashboardId = get().currentDashboard?.id;

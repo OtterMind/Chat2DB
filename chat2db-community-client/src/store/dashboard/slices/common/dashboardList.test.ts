@@ -249,6 +249,39 @@ for (const when of ['before', 'during']) {
   });
 }
 
+for (const readFirst of [false, true]) {
+  test(`a refresh cannot restore a deleted chart when it finishes ${readFirst ? 'before' : 'after'} the layout save`, async () => {
+    const owner = { ...dashboard(1), chartIds: [10, 20], schema: '[{"i":"10"},{"i":"20"}]' };
+    let respond!: () => void;
+    let save!: () => void;
+    const { store } = createStore(async () => page([]), {
+      getDashboardById: () => new Promise((resolve) => {
+        respond = () => resolve(owner);
+      }),
+      deleteChart: async () => 'success',
+      updateDashboard: () => new Promise((resolve) => {
+        save = () => resolve(true);
+      }),
+    });
+    store.setState({ currentDashboard: owner, dashboardList: [owner] });
+    const refresh = store.getState().refreshCurrentDashboard();
+    const deletion = store.getState().deleteChart(10);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    if (readFirst) {
+      respond();
+      await refresh;
+    }
+    save();
+    await deletion;
+    if (!readFirst) {
+      respond();
+      await refresh;
+    }
+    assert.deepEqual(store.getState().currentDashboard?.chartIds, [20]);
+    assert.equal(store.getState().dashboardList[0].schema, '[{"i":"20"}]');
+  });
+}
+
 test('failed updates keep the settings open and leave the selected dashboard intact', async () => {
   const { store } = createStore(async () => page([]), {
     updateDashboard: async () => {
