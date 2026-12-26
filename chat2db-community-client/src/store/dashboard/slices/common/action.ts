@@ -1,8 +1,4 @@
-import {
-  createDashboardChartDeleter,
-  isDashboardMutationCurrent,
-  resolveDashboardMutationState,
-} from './dashboardMutation';
+import { createDashboardChartDeleter, resolveDashboardMutationState } from './dashboardMutation';
 import { StateCreator } from 'zustand';
 import { DashboardStore } from '../../store';
 import { CommonState } from './initialState';
@@ -26,7 +22,7 @@ export interface CommonAction {
   /** Set the current Dashboard */
   setCurrentDashboard: (dashboard: CommonState['currentDashboard']) => void;
   /** Update current Dashboard */
-  updateDashboard: (dashboard: CommonState['currentDashboard']) => void;
+  updateDashboard: (dashboard: CommonState['currentDashboard']) => Promise<void>;
   /** Create Dashboard */
   createDashboard: (dashboard: CommonState['currentDashboard']) => void;
   /** Delete Dashboard */
@@ -86,15 +82,10 @@ export const createCommonAction: StateCreator<DashboardStore, [['zustand/devtool
   setCurrentDashboard: async (dashboard) => {
     set({ currentDashboard: dashboard });
   },
-  updateDashboard: (dashboard) => {
+  updateDashboard: async (dashboard) => {
     if (!dashboard) return;
-    updateDashboard(dashboard).then(() => {
-      const currentDashboard = get().currentDashboard;
-      set(resolveDashboardMutationState(currentDashboard, get().dashboardList, dashboard));
-      if (isDashboardMutationCurrent(currentDashboard, dashboard)) {
-        get().setSettingDashboard(undefined);
-      }
-    });
+    await updateDashboard(dashboard);
+    set(resolveDashboardMutationState(get().currentDashboard, get().dashboardList, dashboard));
   },
   deleteDashboard: async (id) => {
     return deleteDashboard({ id }).then(() => {
@@ -111,12 +102,15 @@ export const createCommonAction: StateCreator<DashboardStore, [['zustand/devtool
     });
   },
   updateDashboardLayout: (layout) => {
-    const currentDashboard: any = get().currentDashboard || {};
-    // set({ currentDashboard: { ...currentDashboard, schema: JSON.stringify(layout) } });
-    get().updateDashboard({ ...currentDashboard, schema: JSON.stringify(layout) });
+    const id = get().currentDashboard?.id;
+    if (id == null) return;
+    get()
+      .updateDashboard({ id, schema: JSON.stringify(layout) })
+      .catch(() => undefined);
   },
   deleteChart: createDashboardChartDeleter({
     current: () => get().currentDashboard,
+    lookup: (id) => get().dashboardList.find((item) => item.id === id),
     remove: (id) => deleteChart({ id }),
     publish: (patch) => set(resolveDashboardMutationState(get().currentDashboard, get().dashboardList, patch)),
     save: updateDashboard,

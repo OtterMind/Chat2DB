@@ -110,7 +110,8 @@ const ChartCardList = forwardRef((props: IProps, ref: ForwardedRef<ChartCardList
                 title: i18n('common.text.deleteConfirmTitle'),
                 content: i18n('dashboard.delete.chart.confirm'),
                 onOk: () => {
-                  return deleteChart(id);
+                  // The request layer reports failures. A deleted chart cannot be restored by retrying its layout.
+                  return deleteChart(id).catch(() => undefined);
                 },
               });
             },

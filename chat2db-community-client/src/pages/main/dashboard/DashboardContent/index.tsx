@@ -57,7 +57,7 @@ export default memo<IProps>((props) => {
   // Edit the title.
   const editDashboardTitle = (text) => {
     if (!currentDashboard?.id) return;
-    updateDashboard({ id: currentDashboard.id, name: text });
+    updateDashboard({ id: currentDashboard.id, name: text }).catch(() => undefined);
   };
 
   // Open the create-dashboard dialog.
@@ -78,7 +78,7 @@ export default memo<IProps>((props) => {
         chartIds: [...(currentDashboard?.chartIds || []), chartId],
       };
       if (newDashboardDetail?.id) {
-        updateDashboard(newDashboardDetail);
+        updateDashboard(newDashboardDetail).catch(() => undefined);
       }
       setCurrentDashboard(newDashboardDetail);
       chartCardListRef.current?.setActiveChart(chartId);

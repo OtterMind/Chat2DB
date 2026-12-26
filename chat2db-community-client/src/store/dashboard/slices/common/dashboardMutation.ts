@@ -31,6 +31,7 @@ export function resolveDashboardMutationState(
 
 interface ChartDeletionActions {
   current: () => IDashboardItem | null | undefined;
+  lookup?: (id: number) => IDashboardItem | undefined;
   remove: (chartId: number) => Promise<unknown>;
   publish: (patch: IDashboardItem) => void;
   save: (patch: IDashboardItem) => Promise<unknown>;
@@ -42,7 +43,7 @@ interface PendingDeletions {
   saved: Promise<unknown>;
 }
 
-export function createDashboardChartDeleter({ current, remove, publish, save }: ChartDeletionActions) {
+export function createDashboardChartDeleter({ current, lookup, remove, publish, save }: ChartDeletionActions) {
   const pending = new Map<number, PendingDeletions>();
   return async (chartId: number) => {
     const owner = current();
@@ -55,7 +56,8 @@ export function createDashboardChartDeleter({ current, remove, publish, save }: 
       await remove(chartId);
       batch.removed.add(chartId);
       const selected = current();
-      const target = selected?.id === id ? selected : owner;
+      const latest = selected?.id === id ? selected : lookup?.(id);
+      const target = latest?.chartIds ? latest : owner;
       const chartIds = target.chartIds?.filter((item) => !batch.removed.has(item));
       const patch = { id, chartIds, schema: filterSchemaByChartIds(chartIds, target.schema) };
       publish(patch);

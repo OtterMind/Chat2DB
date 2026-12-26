@@ -6,7 +6,7 @@ export interface SettingAction {
   /** Set the Dashboard in Setting */
   setSettingDashboard: (dashboard?: IDashboardItem) => void;
   /** Handle setting pop-up box confirmation */
-  handleConfirmSettingModal: (dashboard: IDashboardItem) => void;
+  handleConfirmSettingModal: (dashboard: IDashboardItem) => Promise<void>;
 }
 
 export const createSettingAction: StateCreator<DashboardStore, [['zustand/devtools', never]], [], SettingAction> = (
@@ -19,9 +19,15 @@ export const createSettingAction: StateCreator<DashboardStore, [['zustand/devtoo
   handleConfirmSettingModal: async (dashboard) => {
     if (dashboard.id === undefined) {
       await get().createDashboard(dashboard);
-    } else {
-      await get().updateDashboard(dashboard);
+      return;
     }
-    set({ settingDashboard: undefined });
+    const editing = get().settingDashboard;
+    try {
+      await get().updateDashboard(dashboard);
+    } catch {
+      // The request layer reports the error. Keep this form available for retry.
+      return;
+    }
+    if (get().settingDashboard === editing) set({ settingDashboard: undefined });
   },
 });
