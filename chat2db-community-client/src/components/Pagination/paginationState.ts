@@ -109,8 +109,11 @@ export function resolvePaginationTotal(
   latestFuzzyTotal: string,
   preserveExactTotal = true,
 ): IResultConfig['total'] {
-  if (!preserveExactTotal || getExactPaginationTotal(latestFuzzyTotal) !== undefined) {
-    return latestFuzzyTotal;
-  }
-  return getExactPaginationTotal(currentTotal) ?? latestFuzzyTotal;
+  if (!preserveExactTotal) return latestFuzzyTotal;
+  const exactTotal = getExactPaginationTotal(currentTotal);
+  // The server adds "+" to every full page, including a full last page.
+  const lowerBound = /^(\d+)\+$/.exec(latestFuzzyTotal);
+  return exactTotal !== undefined && lowerBound && Number(lowerBound[1]) <= exactTotal
+    ? exactTotal
+    : latestFuzzyTotal;
 }

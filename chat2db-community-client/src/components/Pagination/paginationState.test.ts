@@ -78,6 +78,16 @@ test('a known numeric total survives later fuzzy paging responses', () => {
   assert.equal(resolvePaginationTotal('100+', '200+'), '200+');
 });
 
+test('a full page beyond a previous count allows navigation after rows are added', () => {
+  const page = { pageNo: 2, pageSize: 100, hasNextPage: true };
+  const total = resolvePaginationTotal(150, '200+');
+  assert.equal(total, '200+');
+  assert.equal(isPaginationNavigationDisabled({ ...page, total }, 'next'), false);
+  assert.equal(isPaginationNavigationDisabled({ ...page, total }, 'last'), false);
+  assert.equal(resolvePaginationTotal(200, '200+'), 200);
+  assert.equal(resolvePaginationTotal(250, '200+'), 250);
+});
+
 test('a changed query replaces the previous exact total with its fuzzy total', () => {
   assert.equal(resolvePaginationTotal(100, '20+', false), '20+');
 });
