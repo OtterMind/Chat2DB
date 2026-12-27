@@ -3,6 +3,7 @@ package ai.chat2db.plugin.h2;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
+import java.sql.SQLException;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -65,8 +66,12 @@ public class H2Meta extends DefaultMetaService implements IDbMetaData {
                     StringBuilder columnDefinition = new StringBuilder();
                     columnDefinition.append(H2IdentifierProcessor.INSTANCE.quoteIdentifierAlways(columnName)).append(" ")
                         .append(H2SqlGuards.renderMetadataType(columnType, dataType, columnSize, decimalDigits));
+                    boolean identity = "YES".equals(columns.getString("IS_AUTOINCREMENT"));
+                    if (identity) {
+                        columnDefinition.append(identityClause(connection, columns));
+                    }
                     columnDefinition.append(" ").append(nullable);
-                    if (defaultValue != null) {
+                    if (!identity && defaultValue != null) {
                         columnDefinition.append(" DEFAULT ").append(H2SqlGuards.escapeColumnDefault(defaultValue));
                     }
                     if (remarks != null) {
@@ -192,6 +197,38 @@ public class H2Meta extends DefaultMetaService implements IDbMetaData {
     }
 
 
+
+    // JDBC flags identity columns but does not expose their generation mode or sequence options.
+    private static String identityClause(Connection connection, ResultSet column) throws SQLException {
+        try (var statement = connection.prepareStatement(IDENTITY_SQL)) {
+            statement.setString(1, column.getString("TABLE_SCHEM"));
+            statement.setString(2, column.getString("TABLE_NAME"));
+            statement.setString(3, column.getString("COLUMN_NAME"));
+            try (ResultSet row = statement.executeQuery()) {
+                if (!row.next()) {
+                    throw new SQLException("Missing H2 identity metadata");
+                }
+                String mode = row.getString("IDENTITY_GENERATION");
+                if (!"ALWAYS".equals(mode) && !"BY DEFAULT".equals(mode)) {
+                    throw new SQLException("Unknown H2 identity generation mode");
+                }
+                long start = row.getLong("IDENTITY_START");
+                Long next = row.getObject("IDENTITY_BASE", Long.class);
+                String restart = next != null && next != start ? IDENTITY_RESTART + next : "";
+                String cycle = "YES".equals(row.getString("IDENTITY_CYCLE")) ? IDENTITY_CYCLE : "";
+                return String.format(Locale.ROOT, IDENTITY_CLAUSE, mode, start, restart,
+                    row.getLong("IDENTITY_INCREMENT"), row.getLong("IDENTITY_MINIMUM"), row.getLong("IDENTITY_MAXIMUM"),
+                    next == null ? IDENTITY_EXHAUSTED : cycle, row.getLong("IDENTITY_CACHE"),
+                    row.getBoolean("DEFAULT_ON_NULL") ? IDENTITY_DEFAULT_ON_NULL : "");
+            }
+        } catch (SQLException e) {
+            // OLD_INFORMATION_SCHEMA lacks the IDENTITY_* columns. Keep JDBC's auto-generation flag.
+            if (COLUMN_NOT_FOUND.equals(e.getSQLState())) {
+                return LEGACY_IDENTITY;
+            }
+            throw e;
+        }
+    }
 
     @Override
     public Table view(Connection connection, String databaseName, String schemaName, String viewName) {
