@@ -22,7 +22,8 @@ class AiCharacterControllerTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"{}", "{\"text\":null}", "{\"text\":\"\"}", "{\"text\":\" \\t\\n\"}"})
+    @ValueSource(strings = {"", "null", "{\"text\":[]}", "{}", "{\"text\":null}", "{\"text\":\"\"}",
+            "{\"text\":\" \\t\\n\"}"})
     void rejectsMissingOrBlankTextBeforeCallingService(String body) throws Exception {
         MockMvc mvc = controller(text -> fail("Invalid text reached the service"));
         mvc.perform(post("/api/character/handler").contentType(MediaType.APPLICATION_JSON).content(body))
