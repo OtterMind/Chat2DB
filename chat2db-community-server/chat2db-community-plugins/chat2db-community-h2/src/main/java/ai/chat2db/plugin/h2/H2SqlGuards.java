@@ -59,7 +59,8 @@ public final class H2SqlGuards {
      */
     public static String renderMetadataType(String typeName, int dataType, int columnSize, int decimalDigits) {
         String safeTypeName = requireSafeTypeName(typeName);
-        StringBuilder declaration = new StringBuilder(safeTypeName);
+        // H2 reports FLOAT(p) as REAL or DOUBLE PRECISION, neither of which accepts a precision.
+        StringBuilder declaration = new StringBuilder(dataType == Types.FLOAT ? "FLOAT" : safeTypeName);
         switch (dataType) {
             case Types.CHAR:
             case Types.VARCHAR:
@@ -71,7 +72,9 @@ public final class H2SqlGuards {
                 break;
             case Types.DECIMAL:
             case Types.NUMERIC:
-                appendTypeArguments(declaration, columnSize, Math.max(decimalDigits, 0));
+                // DECFLOAT is reported as NUMERIC but has no scale parameter.
+                Integer scale = "DECFLOAT".equalsIgnoreCase(safeTypeName) ? null : Math.max(decimalDigits, 0);
+                appendTypeArguments(declaration, columnSize, scale);
                 break;
             case Types.FLOAT:
                 appendTypeArguments(declaration, columnSize, null);
