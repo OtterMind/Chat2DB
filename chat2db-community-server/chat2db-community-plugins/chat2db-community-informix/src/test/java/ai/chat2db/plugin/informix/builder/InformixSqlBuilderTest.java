@@ -54,6 +54,7 @@ class InformixSqlBuilderTest {
                 builder.buildSelectTable("sales_db@east_2", "team'o", "order.\"items"));
         assertEquals("SELECT COUNT(1) FROM 销售库:orders",
                 builder.buildSelectCount("销售库", null, "orders"));
+        assertEquals("SELECT * FROM 'Alice'.订单", builder.buildSelectTable(null, "Alice", "订单"));
     }
 
     @Test

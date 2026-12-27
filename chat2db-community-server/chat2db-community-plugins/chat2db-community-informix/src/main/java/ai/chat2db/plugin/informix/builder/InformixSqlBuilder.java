@@ -26,7 +26,7 @@ import static ai.chat2db.spi.constant.DefaultSqlBuilderConstants.SQL_SELECT_COUN
 /** Informix table queries, alterations and the EXPLAIN command handled by its executor. */
 public class InformixSqlBuilder extends DefaultSqlBuilder {
 
-    private static final String DATABASE_PART = "[\\p{L}_][\\p{L}0-9_$]*";
+    private static final String SIMPLE_IDENTIFIER = "[\\p{L}_][\\p{L}0-9_$]*";
     private static final Set<String> LENGTH_TYPES = Set.of("CHAR", "CHARACTER", "NCHAR", "VARCHAR", "NVARCHAR",
             "LVARCHAR", "DECIMAL", "DEC", "NUMERIC", "MONEY");
     private static final Set<String> SCALE_TYPES = Set.of("DECIMAL", "DEC", "NUMERIC", "MONEY");
@@ -42,12 +42,13 @@ public class InformixSqlBuilder extends DefaultSqlBuilder {
     }
 
     private static String queryTable(String database, String owner, String table) {
-        String target = qualifiedTable(owner, table);
+        // Ordinary identifiers in the database locale also work without DELIMIDENT.
+        String target = ownerPrefix(owner) + (table.matches(SIMPLE_IDENTIFIER) ? table : identifier(table));
         if (StringUtils.isBlank(database)) {
             return target;
         }
         // Informix permits database@server here, but never a delimited database name.
-        if (!database.matches(DATABASE_PART + "(?:@" + DATABASE_PART + ")?")) {
+        if (!database.matches(SIMPLE_IDENTIFIER + "(?:@" + SIMPLE_IDENTIFIER + ")?")) {
             throw new ParamBusinessException();
         }
         return database + ":" + target;
@@ -169,10 +170,13 @@ public class InformixSqlBuilder extends DefaultSqlBuilder {
     }
 
     private static String qualifiedTable(String owner, String name) {
+        return ownerPrefix(owner) + identifier(name);
+    }
+
+    private static String ownerPrefix(String owner) {
         // Informix accepts a quoted owner string in ANSI and non-ANSI databases,
         // including connections without DELIMIDENT. It also preserves owner case.
-        String prefix = StringUtils.isBlank(owner) ? "" : "'" + owner.replace("'", "''") + "'.";
-        return prefix + identifier(name);
+        return StringUtils.isBlank(owner) ? "" : "'" + owner.replace("'", "''") + "'.";
     }
 
     private static String identifier(String name) {
