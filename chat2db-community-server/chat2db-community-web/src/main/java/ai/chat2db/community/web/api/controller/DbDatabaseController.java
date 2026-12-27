@@ -1,6 +1,5 @@
 package ai.chat2db.community.web.api.controller;
 
-import ai.chat2db.community.domain.api.model.request.datasource.DbDatabaseCreateRequest;
 import ai.chat2db.community.domain.api.model.request.datasource.DbDatabaseQueryAllRequest;
 import ai.chat2db.community.domain.api.model.request.db.DbMetaDataQueryRequest;
 import ai.chat2db.community.domain.api.service.db.IDbDatabaseService;
@@ -126,10 +125,7 @@ public class DbDatabaseController {
      */
     @PostMapping("/modify_database")
     public ActionResult modifyDatabase(@Valid @RequestBody UpdateDatabaseRequest request) {
-        DbDatabaseCreateRequest param =
-                DbDatabaseCreateRequest.builder().name(request.getDatabaseName())
-            .name(request.getNewDatabaseName()).build();
-        databaseService.modifyDatabase(param);
+        databaseService.modifyDatabase(databaseConverter.updateRequest2param(request));
         return ActionResult.isSuccess();
     }
 }

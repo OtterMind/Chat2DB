@@ -206,7 +206,7 @@ public class DefaultDBManager implements IDbManager {
 
     @Override
     public void modifyDatabase(Connection connection, String databaseName, String newDatabaseName) {
-
+        throw new BusinessException("database.rename.unsupported");
     }
 
     @Override

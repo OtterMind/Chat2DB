@@ -27,4 +27,10 @@ public class DbDatabaseCreateRequest {
 
     private String collation;
 
+    /** Rename target. The existing name remains the source for modify and delete operations. */
+    private String newName;
+
+    public DbDatabaseCreateRequest(Long dataSourceId, String name, String comment, String charset, String collation) {
+        this(dataSourceId, name, comment, charset, collation, null);
+    }
 }
