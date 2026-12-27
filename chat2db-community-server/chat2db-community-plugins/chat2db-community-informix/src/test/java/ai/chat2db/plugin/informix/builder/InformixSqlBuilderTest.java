@@ -48,9 +48,20 @@ class InformixSqlBuilderTest {
     }
 
     @Test
-    void selectEscapesEachIdentifierWithoutSplittingDotsInNames() {
-        assertEquals("SELECT * FROM \"sales-db\":'team''o'.\"order.\"\"items\"",
-                new InformixSqlBuilder().buildSelectTable("sales-db", "team'o", "order.\"items"));
+    void queriesKeepDatabaseAndServerUndelimitedWhileEscapingOwnerAndTable() {
+        InformixSqlBuilder builder = new InformixSqlBuilder();
+        assertEquals("SELECT * FROM sales_db@east_2:'team''o'.\"order.\"\"items\"",
+                builder.buildSelectTable("sales_db@east_2", "team'o", "order.\"items"));
+        assertEquals("SELECT COUNT(1) FROM 销售库:orders",
+                builder.buildSelectCount("销售库", null, "orders"));
+    }
+
+    @Test
+    void rejectMalformedDatabaseQualifiers() {
+        InformixSqlBuilder builder = new InformixSqlBuilder();
+        for (String database : List.of("sales-db", "db:", "db.other", "db@", "db@@east", "\"db\"")) {
+            assertThrows(BusinessException.class, () -> builder.buildSelectTable(database, null, "orders"), database);
+        }
     }
 
     @Test

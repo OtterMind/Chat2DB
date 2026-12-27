@@ -6,6 +6,7 @@ import ai.chat2db.community.domain.api.model.metadata.Table;
 import ai.chat2db.community.domain.api.model.metadata.TableColumn;
 import ai.chat2db.community.domain.api.model.metadata.TableIndex;
 import ai.chat2db.community.domain.api.model.metadata.TableIndexColumn;
+import ai.chat2db.community.tools.exception.ParamBusinessException;
 import ai.chat2db.plugin.informix.InformixMetaData;
 import ai.chat2db.plugin.informix.parser.InformixSqlParser;
 import ai.chat2db.plugin.informix.validation.InformixTableModificationValidator;
@@ -25,6 +26,7 @@ import static ai.chat2db.spi.constant.DefaultSqlBuilderConstants.SQL_SELECT_COUN
 /** Informix table queries, alterations and the EXPLAIN command handled by its executor. */
 public class InformixSqlBuilder extends DefaultSqlBuilder {
 
+    private static final String DATABASE_PART = "[\\p{L}_][\\p{L}0-9_$]*";
     private static final Set<String> LENGTH_TYPES = Set.of("CHAR", "CHARACTER", "NCHAR", "VARCHAR", "NVARCHAR",
             "LVARCHAR", "DECIMAL", "DEC", "NUMERIC", "MONEY");
     private static final Set<String> SCALE_TYPES = Set.of("DECIMAL", "DEC", "NUMERIC", "MONEY");
@@ -40,9 +42,15 @@ public class InformixSqlBuilder extends DefaultSqlBuilder {
     }
 
     private static String queryTable(String database, String owner, String table) {
-        // Informix uses [database:][owner.]table. A missing owner must not turn the database into an owner.
-        String prefix = StringUtils.isBlank(database) ? "" : identifier(database) + ":";
-        return prefix + qualifiedTable(owner, table);
+        String target = qualifiedTable(owner, table);
+        if (StringUtils.isBlank(database)) {
+            return target;
+        }
+        // Informix permits database@server here, but never a delimited database name.
+        if (!database.matches(DATABASE_PART + "(?:@" + DATABASE_PART + ")?")) {
+            throw new ParamBusinessException();
+        }
+        return database + ":" + target;
     }
 
     @Override
