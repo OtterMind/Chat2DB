@@ -76,35 +76,9 @@ public class H2Meta extends DefaultMetaService implements IDbMetaData {
                 }
             }
 
-            Map<String, List<String>> indexMap = new HashMap<>();
-            try (ResultSet indexes = connection.getMetaData().getIndexInfo(databaseName, schemaName, tableName, false,
-                false)) {
-                while (indexes.next()) {
-                    String indexName = indexes.getString("INDEX_NAME");
-                    String columnName = indexes.getString("COLUMN_NAME");
-                    if (indexName != null) {
-                        if (!indexMap.containsKey(indexName)) {
-                            indexMap.put(indexName, new ArrayList<>());
-                        }
-                        indexMap.get(indexName).add(columnName);
-                    }
-                }
-            }
-
-            StringBuilder createTableDDL = new StringBuilder(SQL_CREATE_TABLE);
-            createTableDDL.append(H2IdentifierProcessor.INSTANCE.quoteIdentifierAlways(tableName)).append(" (\n");
-            createTableDDL.append(String.join(",\n", columnDefinitions));
-            createTableDDL.append("\n);\n");
-            for (Map.Entry<String, List<String>> entry : indexMap.entrySet()) {
-                String indexName = entry.getKey();
-                List<String> columnList = entry.getValue();
-                String indexColumns = columnList.stream().map(H2IdentifierProcessor.INSTANCE::quoteIdentifierAlways)
-                    .collect(Collectors.joining(", "));
-                String createIndexDDL = String.format(SQL_CREATE_INDEX, H2IdentifierProcessor.INSTANCE.quoteIdentifierAlways(indexName),
-                    H2IdentifierProcessor.INSTANCE.quoteIdentifierAlways(tableName), indexColumns);
-                createTableDDL.append(createIndexDDL);
-            }
-            return createTableDDL.toString();
+            String table = H2IdentifierProcessor.INSTANCE.quoteIdentifierAlways(tableName);
+            String indexes = buildKeyDdl(connection, databaseName, schemaName, tableName);
+            return SQL_CREATE_TABLE + table + " (\n" + String.join(",\n", columnDefinitions) + "\n);\n" + indexes;
         } catch (Exception e) {
             log.error("Failed to get table DDL", e);
         }
@@ -222,5 +196,117 @@ public class H2Meta extends DefaultMetaService implements IDbMetaData {
     @Override
     public List<String> getSystemSchemas() {
         return SYSTEM_SCHEMAS;
+    }
+
+    private static final class Index {
+        final Map<String, String> columns = new LinkedHashMap<>();
+        final StringJoiner included = new StringJoiner(", ");
+        final Map<String, StringJoiner> constraints = new LinkedHashMap<>();
+        boolean unique;
+        boolean generated;
+        String primaryKey;
+        String nulls = "";
+    }
+
+    private String buildKeyDdl(Connection connection, String database, String schema, String table)
+        throws java.sql.SQLException {
+        var identifiers = H2IdentifierProcessor.INSTANCE;
+        Map<String, Index> indexes = new LinkedHashMap<>();
+        String owner = StringUtils.isEmpty(schema) ? connection.getSchema() : schema;
+        try (ResultSet rows = connection.getMetaData().getIndexInfo(database, owner, table, false, false)) {
+            while (rows.next()) {
+                String name = rows.getString("INDEX_NAME");
+                if (name == null) {
+                    continue;
+                }
+                Index index = indexes.computeIfAbsent(name, ignored -> new Index());
+                String column = rows.getString("COLUMN_NAME");
+                String part = identifiers.quoteIdentifierAlways(column)
+                    + ("D".equals(rows.getString("ASC_OR_DESC")) ? SQL_DESC : "");
+                // H2 reports INCLUDE columns as non-unique rows after the unique key parts.
+                boolean unique = Boolean.FALSE.equals(rows.getObject("NON_UNIQUE"));
+                if (index.unique && !unique) {
+                    index.included.add(part);
+                } else {
+                    index.unique = unique;
+                    index.columns.put(column, part);
+                }
+            }
+        }
+        if (indexes.values().stream().anyMatch(index -> index.unique)) {
+            readKeyConstraints(connection, owner, table, indexes);
+        }
+
+        String target = identifiers.quoteIdentifierAlways(table);
+        // Restore constraints before independent same-column indexes can be picked up by UNIQUE.
+        // Reserve all explicit names before H2 chooses its own primary index name.
+        StringJoiner ddl = new StringJoiner("\n");
+        StringJoiner standalone = new StringJoiner("\n");
+        StringJoiner primary = new StringJoiner("\n");
+        indexes.forEach((name, index) -> {
+            String quotedName = identifiers.quoteIdentifierAlways(name);
+            if (index.primaryKey == null) {
+                String columns = String.join(", ", index.columns.values());
+                String include = index.included.length() == 0 ? "" : String.format(SQL_INCLUDE, index.included);
+                StringJoiner output = index.constraints.isEmpty() ? standalone : ddl;
+                output.add(index.unique
+                    ? String.format(SQL_CREATE_UNIQUE_INDEX, index.nulls, quotedName, target, columns, include)
+                    : String.format(SQL_CREATE_INDEX, quotedName, target, columns));
+            }
+            index.constraints.forEach((key, parts) -> {
+                // INDEX transfers ownership to the constraint. Do not transfer user-created indexes.
+                String backing = index.generated && !key.equals(index.primaryKey) ? SQL_INDEX + quotedName : "";
+                StringJoiner output = index.primaryKey == null ? ddl : primary;
+                output.add(String.format(SQL_ADD_CONSTRAINT, target, key, parts, backing));
+            });
+        });
+        return ddl.merge(standalone).merge(primary).toString();
+    }
+
+    // A constraint's name and column order can differ from those of its backing index.
+    // Multiple constraints can also share the same index.
+    private void readKeyConstraints(Connection connection, String schema, String table, Map<String, Index> indexes)
+        throws java.sql.SQLException {
+        Set<String> fields = new HashSet<>();
+        try (var probe = connection.createStatement(); var rows = probe.executeQuery(INDEX_METADATA_SQL)) {
+            var metadata = rows.getMetaData();
+            for (int i = 1; i <= metadata.getColumnCount(); i++) {
+                fields.add(metadata.getColumnName(i).toUpperCase(Locale.ROOT));
+            }
+        }
+        String sql = fields.contains("CONSTRAINT_NAME") ? LEGACY_KEY_CONSTRAINTS_SQL : KEY_CONSTRAINTS_SQL;
+        try (var statement = connection.prepareStatement(sql)) {
+            statement.setString(1, schema);
+            statement.setString(2, table);
+            try (ResultSet keys = statement.executeQuery()) {
+                while (keys.next()) {
+                    Index index = indexes.get(keys.getString("INDEX_NAME"));
+                    if (index == null || !index.unique) {
+                        continue;
+                    }
+                    if (fields.contains("NULLS_DISTINCT")) {
+                        index.nulls = switch (Objects.toString(keys.getString("NULLS_DISTINCT"), "")) {
+                            case "YES" -> SQL_NULLS_DISTINCT;
+                            case "NO" -> SQL_NULLS_NOT_DISTINCT;
+                            case "ALL" -> SQL_NULLS_ALL_DISTINCT;
+                            default -> "";
+                        };
+                    }
+                    if (keys.getString("CONSTRAINT_NAME") == null) {
+                        continue;
+                    }
+                    index.generated = keys.getBoolean("IS_GENERATED");
+                    String name = H2IdentifierProcessor.INSTANCE.quoteIdentifierAlways(keys.getString("CONSTRAINT_NAME"));
+                    boolean primary = "PRIMARY KEY".equals(keys.getString("CONSTRAINT_TYPE"));
+                    String key = String.format(primary ? SQL_PRIMARY_KEY : SQL_UNIQUE_KEY, name)
+                        + (primary ? "" : index.nulls);
+                    if (primary) {
+                        index.primaryKey = key;
+                    }
+                    index.constraints.computeIfAbsent(key, ignored -> new StringJoiner(", "))
+                        .add(Objects.requireNonNull(index.columns.get(keys.getString("COLUMN_NAME"))));
+                }
+            }
+        }
     }
 }
