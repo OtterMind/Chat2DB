@@ -9,6 +9,7 @@ import ai.chat2db.community.domain.core.converter.ConnectionContextConverter;
 import ai.chat2db.community.tools.exception.BusinessException;
 import ai.chat2db.community.tools.util.ConfigUtils;
 import ai.chat2db.spi.model.datasource.ConnectInfo;
+import ai.chat2db.spi.sql.Chat2DBContext;
 import ai.chat2db.spi.sql.ConnectionPool;
 import ai.chat2db.spi.util.JdbcUtils;
 import ai.chat2db.spi.util.SqlUtils;
@@ -19,9 +20,14 @@ import liquibase.database.Database;
 
 import java.io.*;
 import java.sql.Connection;
+import java.sql.SQLException;
 import java.util.List;
+import java.util.Optional;
+import java.util.function.UnaryOperator;
 
 import liquibase.Liquibase;
+import liquibase.change.core.CreateIndexChange;
+import liquibase.changelog.ChangeSet;
 import liquibase.database.DatabaseFactory;
 import liquibase.database.jvm.JdbcConnection;
 import liquibase.diff.DiffResult;
@@ -31,6 +37,9 @@ import liquibase.diff.output.changelog.DiffToChangeLog;
 import liquibase.exception.DatabaseException;
 import liquibase.exception.LiquibaseException;
 import liquibase.resource.FileSystemResourceAccessor;
+import liquibase.snapshot.CachedRow;
+import liquibase.snapshot.JdbcDatabaseSnapshot;
+import liquibase.structure.core.Index;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -77,7 +86,9 @@ public class DbDiffServiceImpl implements IDbDiffService {
             DiffResult diffResult = generateDiff(sourceDatabase, targetDatabase);
 
             String path = filePath + File.separator + DIFF_FILE;
-            generateChangeLog(diffResult, path);
+            generateChangeLog(diffResult, path, source.getDbType().equalsIgnoreCase(target.getDbType())
+                    ? Chat2DBContext.getDbMetaData(target.getDbType()).indexExpressionFormatter()
+                    : Optional.empty());
 
             if (!FileUtil.exist(path)) {
                 return "-- No differences. ";
@@ -134,15 +145,67 @@ public class DbDiffServiceImpl implements IDbDiffService {
     }
 
 
-    private void generateChangeLog(DiffResult diffResult, String diffFilePath) throws DatabaseException, IOException, ParserConfigurationException {
+    void generateChangeLog(DiffResult diffResult, String diffFilePath, Optional<UnaryOperator<String>> formatter)
+            throws DatabaseException, IOException, ParserConfigurationException {
         DiffOutputControl diffOutputControl = new DiffOutputControl();
         diffOutputControl.setIncludeCatalog(false);
         diffOutputControl.setIncludeSchema(false);
         diffOutputControl.setIncludeTablespace(false);
 
-        DiffToChangeLog diffToChangeLog = new DiffToChangeLog(diffResult, diffOutputControl);
+        // Adapt computed keys before Liquibase serializes them together with ordinary columns.
+        DiffToChangeLog diffToChangeLog = new DiffToChangeLog(diffResult, diffOutputControl) {
+            @Override
+            public List<ChangeSet> generateChangeSets() {
+                List<ChangeSet> changes = super.generateChangeSets();
+                if (formatter.isPresent() && diffResult.getReferenceSnapshot() instanceof JdbcDatabaseSnapshot source) {
+                    changes.stream()
+                            .flatMap(set -> set.getChanges().stream())
+                            .filter(CreateIndexChange.class::isInstance)
+                            .map(CreateIndexChange.class::cast)
+                            .filter(index -> index.getColumns().stream()
+                                    .anyMatch(column -> Boolean.TRUE.equals(column.getComputed())))
+                            .forEach(index -> formatComputedKeys(source, index, formatter.get()));
+                }
+                return changes;
+            }
+        };
         diffToChangeLog.setChangeSetAuthor("Chat2DB client");
         diffToChangeLog.print(diffFilePath);
+    }
+
+    private static void formatComputedKeys(JdbcDatabaseSnapshot source, CreateIndexChange index,
+            UnaryOperator<String> formatter) {
+        // Liquibase 4.30 drops double quotes and sort direction from computed columns.
+        // Read the original rows once per index, including the positions occupied by ordinary keys.
+        Database database = source.getDatabase();
+        List<CachedRow> rows;
+        try {
+            rows = source.getMetaDataFromCache().getIndexInfo(
+                    database.supportsCatalogs() ? database.getDefaultCatalogName() : null,
+                    database.supportsSchemas() ? database.getDefaultSchemaName() : null, index.getTableName(),
+                    database.correctObjectName(index.getIndexName(), Index.class));
+        } catch (SQLException | DatabaseException e) {
+            throw new IllegalStateException("Cannot read index metadata for " + index.getIndexName(), e);
+        }
+        for (int i = 0; i < index.getColumns().size(); i++) {
+            var column = index.getColumns().get(i);
+            if (!Boolean.TRUE.equals(column.getComputed())) {
+                continue;
+            }
+            int position = i + 1;
+            CachedRow key = rows.stream()
+                    .filter(row -> index.getIndexName().equalsIgnoreCase(row.getString("INDEX_NAME")))
+                    .filter(row -> row.getInt("ORDINAL_POSITION") == position)
+                    .filter(row -> StringUtils.isNotBlank(row.getString("FILTER_CONDITION")))
+                    .findFirst()
+                    .orElseThrow(() -> new IllegalStateException("Missing computed key for " + index.getIndexName()));
+            String raw = key.getString("FILTER_CONDITION");
+            if (!column.getName().equals(raw) && !column.getName().equals(raw.replace("\"", ""))) {
+                throw new IllegalStateException("Index changed during comparison: " + index.getIndexName());
+            }
+            column.setName(formatter.apply(raw));
+            column.setDescending("D".equalsIgnoreCase(key.getString("ASC_OR_DESC")));
+        }
     }
 
 
