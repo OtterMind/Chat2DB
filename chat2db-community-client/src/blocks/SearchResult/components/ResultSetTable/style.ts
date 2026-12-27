@@ -43,14 +43,20 @@ export const useStyles = createStyles(({ css, token }) => {
       overflow-y: auto;
     `,
     columnVisibilityItem: css`
-      width: 100%;
+      display: flex;
+      align-items: center;
       min-height: 32px;
-      margin: 0 !important;
-      padding: 5px 8px;
+      padding: 0 8px;
       border-radius: 4px;
 
       &:hover {
         background: ${token.colorFillTertiary};
+      }
+
+      .ant-checkbox-wrapper {
+        flex: 1;
+        min-width: 0;
+        padding: 5px 0;
       }
 
       .ant-checkbox + span {
@@ -60,6 +66,21 @@ export const useStyles = createStyles(({ css, token }) => {
         align-items: center;
         grid-template-columns: minmax(0, 1fr) minmax(0, 0.8fr) minmax(0, 1.4fr);
         gap: 16px;
+      }
+    `,
+    locateColumn: css`
+      display: inline-flex;
+      padding: 5px;
+      border: 0;
+      border-radius: 4px;
+      background: transparent;
+      color: ${token.colorTextSecondary};
+      cursor: pointer;
+
+      &:hover,
+      &:focus-visible {
+        background: ${token.colorPrimaryBg};
+        color: ${token.colorPrimary};
       }
     `,
     columnVisibilityName: css`

@@ -197,6 +197,47 @@ export function getResultFieldAtTableColumn(
   return normalizeField(tableInstance.getHeaderField(col, row) as string | number | undefined);
 }
 
+export function focusResultColumn(
+  table: Pick<
+    ITableInstance,
+    | 'isReleased'
+    | 'rowCount'
+    | 'columnHeaderLevelCount'
+    | 'getElement'
+    | 'getTableIndexByField'
+    | 'getBodyVisibleRowRange'
+    | 'getColsWidth'
+    | 'scrollToCell'
+    | 'selectCell'
+  >,
+  field: string,
+) {
+  if (table.isReleased || !table.rowCount) {
+    return;
+  }
+  const element = table.getElement();
+  if (!element.clientWidth || !element.clientHeight) {
+    return;
+  }
+  // Use the live layout, including the series number, hidden columns and any reordering.
+  const col = table.getTableIndexByField(field);
+  if (col < 1) {
+    return;
+  }
+  const firstBodyRow = table.columnHeaderLevelCount;
+  const row = table.rowCount > firstBodyRow
+    ? Math.max(firstBodyRow, table.getBodyVisibleRowRange()?.rowStart ?? firstBodyRow)
+    : 0;
+  // In autoWidth mode the first jump can synchronously measure previously unseen columns.
+  const left = table.getColsWidth(0, col - 1);
+  table.scrollToCell({ col });
+  if (table.getColsWidth(0, col - 1) !== left) {
+    table.scrollToCell({ col });
+  }
+  table.selectCell(col, Math.min(row, table.rowCount - 1), false, false, false);
+  element.focus({ preventScroll: true });
+}
+
 export function getResultColumnAtTableColumn<T extends ResultColumnLike>(
   tableInstance: Pick<ITableInstance, 'getHeaderField'> & { columns?: readonly T[] },
   col: number,

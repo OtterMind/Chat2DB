@@ -27,6 +27,7 @@ import { ITableOperationUtils } from './typings';
 import { useGlobalStore } from '@/store/global';
 import ColumnVisibilityModal, { ResultColumnVisibilityOption } from './ColumnVisibilityModal';
 import {
+  focusResultColumn,
   getResultFrozenColumnCount,
   getResultColumnFields,
   getResultColumnDisplayOrder,
@@ -35,6 +36,7 @@ import {
   mergeResultColumnOrderFromDisplay,
   orderResultColumns,
   reconcileHiddenResultColumnFields,
+  updateHiddenResultColumnFields,
   getResultFieldAtTableColumn,
 } from './columnState';
 import { resolveResultSelectionActiveCell, ResultSelectionCause } from './selectionState';
@@ -88,6 +90,7 @@ const ResultSetTable = forwardRef((props: IProps, ref: ForwardedRef<ResultSetTab
   const [frozenColumnFields, setFrozenColumnFields] = useState<string[]>([]);
   const [columnOrder, setColumnOrder] = useState<string[]>([]);
   const [columnVisibilityOpen, setColumnVisibilityOpen] = useState(false);
+  const pendingColumn = useRef<{ table: ITableInstance; data: IManageResultData; field: string } | null>(null);
   const interactionRevisionRef = useRef(0);
   const { customFontSize, showFieldType, showFieldComment } = useGlobalStore((state) => ({
     customFontSize: state.baseSetting.customFontSize ?? 13,
@@ -223,15 +226,32 @@ const ResultSetTable = forwardRef((props: IProps, ref: ForwardedRef<ResultSetTab
   }, [props.onSelectionChange, tableInstance]);
 
   const handleColumnVisibilityConfirm = useCallback(
-    (nextHiddenFields: Set<string>) => {
-      const reconciledHiddenFields = reconcileHiddenResultColumnFields(resultColumnFields, nextHiddenFields);
-      setHiddenColumnFields(reconciledHiddenFields);
-      setFrozenColumnFields((current) => current.filter((field) => !reconciledHiddenFields.has(field)));
+    (nextHiddenFields: Set<string>, field?: string) => {
+      const reconciledHiddenFields = field
+        ? updateHiddenResultColumnFields(resultColumnFields, nextHiddenFields, field, true)
+        : reconcileHiddenResultColumnFields(resultColumnFields, nextHiddenFields);
+      pendingColumn.current = field && tableInstance ? { table: tableInstance, data: resultData, field } : null;
+      if (
+        reconciledHiddenFields.size !== hiddenColumnFields.size ||
+        [...reconciledHiddenFields].some((id) => !hiddenColumnFields.has(id))
+      ) {
+        setHiddenColumnFields(reconciledHiddenFields);
+        setFrozenColumnFields((current) => current.filter((id) => !reconciledHiddenFields.has(id)));
+      }
       setColumnVisibilityOpen(false);
       clearColumnSensitiveSelection();
     },
-    [clearColumnSensitiveSelection, resultColumnFields],
+    [clearColumnSensitiveSelection, hiddenColumnFields, resultColumnFields, resultData, tableInstance],
   );
+
+  // Wait for the grid to apply visibility and for the dialog to restore focus.
+  const handleColumnVisibilityClosed = () => {
+    const target = pendingColumn.current;
+    pendingColumn.current = null;
+    if (target && !columnVisibilityOpen && target.table === tableInstance && target.data === resultData) {
+      focusResultColumn(target.table, target.field);
+    }
+  };
 
   const handleHideColumns = useCallback(
     (fields: string[]) => {
@@ -424,7 +444,10 @@ const ResultSetTable = forwardRef((props: IProps, ref: ForwardedRef<ResultSetTab
       activeFilterCount,
       clearAllFilters,
       isFieldFrozen: (field) => frozenColumnFields.includes(String(field)),
-      openColumnVisibility: () => setColumnVisibilityOpen(true),
+      openColumnVisibility: () => {
+        pendingColumn.current = null;
+        setColumnVisibilityOpen(true);
+      },
       getInteractionRevision: () => interactionRevisionRef.current,
     };
   }, [operationRecordUtils, tableInstance, activeFilterCount, clearAllFilters, frozenColumnFields]);
@@ -490,6 +513,7 @@ const ResultSetTable = forwardRef((props: IProps, ref: ForwardedRef<ResultSetTab
         hiddenFields={hiddenColumnFields}
         onCancel={() => setColumnVisibilityOpen(false)}
         onConfirm={handleColumnVisibilityConfirm}
+        afterClose={handleColumnVisibilityClosed}
       />
     </>
   );
