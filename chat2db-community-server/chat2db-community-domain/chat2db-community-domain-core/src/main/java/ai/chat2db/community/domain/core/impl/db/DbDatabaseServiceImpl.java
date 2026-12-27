@@ -10,6 +10,7 @@ import ai.chat2db.community.domain.api.service.db.IDbDatabaseService;
 import ai.chat2db.community.domain.core.cache.CacheManage;
 import ai.chat2db.community.domain.core.impl.db.extension.MetadataAccessPolicyManager;
 import ai.chat2db.community.domain.core.util.ListSorter;
+import ai.chat2db.community.tools.exception.ParamBusinessException;
 import ai.chat2db.spi.IDbMetaData;
 import ai.chat2db.community.domain.api.model.metadata.Database;
 import ai.chat2db.community.domain.api.model.metadata.MetaSchema;
@@ -137,8 +138,12 @@ public class DbDatabaseServiceImpl implements IDbDatabaseService {
 
     @Override
     public void modifyDatabase(DbDatabaseCreateRequest param) {
+        if (StringUtils.isBlank(param.getName()) || StringUtils.isBlank(param.getNewName())
+                || param.getName().equals(param.getNewName())) {
+            throw new ParamBusinessException();
+        }
         Chat2DBContext.getDbManager().modifyDatabase(Chat2DBContext.getConnection(), param.getName(),
-                param.getName());
+                param.getNewName());
     }
 
     @Override
