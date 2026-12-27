@@ -68,12 +68,16 @@ public class DefaultSQLExecutor implements ICommandExecutor {
     // ends of the generated wrapper, without parsing the user's (potentially large) inner query.
     private static final Pattern PAGE_ROW_ID = Pattern.compile(
             "\\s*SELECT \\* FROM \\(\\s*SELECT TMP_PAGE\\.\\*,\\s*"
-                    + "(?:(?<rownum>ROWNUM)|ROW_?NUMBER\\(\\) OVER\\((?:ORDER BY \\(SELECT NULL\\))?\\) AS) "
+                    + "(?:(?<rownum>ROWNUM)|(?<db2>ROWNUMBER\\(\\) OVER\\(\\) AS)"
+                    + "|ROW_NUMBER\\(\\) OVER\\(ORDER BY \\(SELECT NULL\\)\\) AS) "
                     + "(?<alias>CHAT2DB_AUTO_ROW_ID|CAHT2DB_AUTO_ROW_ID) FROM \\(", Pattern.CASE_INSENSITIVE);
+    // Oracle and Oscar add the helper only for a positive offset. Both window builders use CAHT2DB.
     private static final Pattern PAGE_ROW_ID_BOUNDS = Pattern.compile(
-            " TMP_PAGE WHERE ROWNUM <= -?\\d+ \\) WHERE (\\w+) > \\d+\\s*+;?\\s*", Pattern.CASE_INSENSITIVE);
-    private static final Pattern PAGE_ROW_ID_WINDOW = Pattern.compile(
-            " (?:AS )?TMP_PAGE\\) TMP_PAGE WHERE (\\w+) BETWEEN -?\\d+ AND -?\\d+\\s*+;?\\s*", Pattern.CASE_INSENSITIVE);
+            " TMP_PAGE WHERE ROWNUM <= -?\\d+ \\) WHERE (\\w+) > [1-9]\\d*\\s*+;?\\s*", Pattern.CASE_INSENSITIVE);
+    private static final String WINDOW_BOUNDS =
+            " TMP_PAGE\\) TMP_PAGE WHERE (CAHT2DB_AUTO_ROW_ID) BETWEEN -?\\d+ AND -?\\d+\\s*+;?\\s*";
+    private static final Pattern DB2_WINDOW_BOUNDS = Pattern.compile(" AS" + WINDOW_BOUNDS, Pattern.CASE_INSENSITIVE);
+    private static final Pattern SQL_SERVER_WINDOW_BOUNDS = Pattern.compile(WINDOW_BOUNDS, Pattern.CASE_INSENSITIVE);
 
     private static final Executor DIRECT_ABORT_EXECUTOR = Runnable::run;
 
@@ -513,7 +517,10 @@ public class DefaultSQLExecutor implements ICommandExecutor {
         }
         // Both wrappers close the user's query and the outer projection before the final filter.
         int innerEnd = sql.lastIndexOf(')', sql.lastIndexOf(')') - 1);
-        Pattern bounds = projection.group("rownum") == null ? PAGE_ROW_ID_WINDOW : PAGE_ROW_ID_BOUNDS;
+        Pattern bounds = PAGE_ROW_ID_BOUNDS;
+        if (projection.group("rownum") == null) {
+            bounds = projection.group("db2") == null ? SQL_SERVER_WINDOW_BOUNDS : DB2_WINDOW_BOUNDS;
+        }
         Matcher filter = bounds.matcher(sql).region(innerEnd + 1, sql.length());
         if (!filter.matches() || !filter.group(1).equalsIgnoreCase(lastName)) {
             return -1;

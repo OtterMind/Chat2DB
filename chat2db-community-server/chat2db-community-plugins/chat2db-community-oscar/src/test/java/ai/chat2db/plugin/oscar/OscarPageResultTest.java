@@ -89,6 +89,24 @@ class OscarPageResultTest {
     }
 
     @Test
+    void exportKeepsUserRowNumbersStartingAtZero() {
+        // The first page never adds a ROWNUM helper.
+        String sql = "SELECT * FROM (  SELECT TMP_PAGE.*, ROWNUM CHAT2DB_AUTO_ROW_ID FROM ( \n"
+                + "SELECT ID FROM SAMPLE_ROWS WHERE ID = 11\n ) TMP_PAGE WHERE ROWNUM <= 1 ) WHERE CHAT2DB_AUTO_ROW_ID > 0";
+        assertExport(sql, List.of("ID", "CHAT2DB_AUTO_ROW_ID"), List.of("11", "1"));
+    }
+
+    @Test
+    void exportKeepsWindowAliasesOutsideTheGeneratedWrappers() {
+        String sql = "SELECT * FROM (SELECT TMP_PAGE.*, ROW_NUMBER() OVER() AS CHAT2DB_AUTO_ROW_ID FROM (\n"
+                + "SELECT ID FROM SAMPLE_ROWS WHERE ID = 11\n) TMP_PAGE) TMP_PAGE WHERE CHAT2DB_AUTO_ROW_ID BETWEEN 1 AND 10";
+        assertExport(sql, List.of("ID", "CHAT2DB_AUTO_ROW_ID"), List.of("11", "1"));
+        assertExport(sql.replace("CHAT2DB", "CAHT2DB"), List.of("ID", "CAHT2DB_AUTO_ROW_ID"), List.of("11", "1"));
+        assertExport(sql.replace("OVER()", "OVER(ORDER BY (SELECT NULL))"),
+                List.of("ID", "CHAT2DB_AUTO_ROW_ID"), List.of("11", "1"));
+    }
+
+    @Test
     void streamingExcludesTheHelperFromBothMetadataAndBatches() throws Exception {
         List<String> headers = new ArrayList<>();
         List<List<String>> rows = new ArrayList<>();
