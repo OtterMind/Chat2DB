@@ -189,7 +189,7 @@ public class SqlServerExecutor extends DefaultSQLExecutor {
                         resultCount++;
                         if (resultSetId == null || resultCount == resultSetId) {
                             long fetchStartedNanos = System.nanoTime();
-                            executeResult = generateQueryExecuteResponse(stmt, limitRowSize, offset, count);
+                            executeResult = generateQueryExecuteResponse(stmt, limitRowSize, offset, count, sql);
                             fetchDurationNanos = ExecutionTiming.elapsedNanos(fetchStartedNanos);
                             executeResult.setResultSetId(resultCount);
                         }

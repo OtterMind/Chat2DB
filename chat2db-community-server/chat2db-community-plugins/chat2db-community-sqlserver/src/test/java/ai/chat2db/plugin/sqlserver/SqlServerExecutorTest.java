@@ -9,7 +9,9 @@ import ai.chat2db.community.domain.api.model.result.ExecuteResponse;
 import ai.chat2db.community.domain.api.service.db.ISqlExecutionResultConsumer;
 import ai.chat2db.community.domain.api.service.db.ISqlExecutionStatementListener;
 import ai.chat2db.community.tools.util.I18nUtils;
+import ai.chat2db.plugin.sqlserver.builder.SqlServerSqlBuilder;
 import ai.chat2db.spi.IPlugin;
+import ai.chat2db.spi.model.request.PageLimitRequest;
 import ai.chat2db.spi.model.datasource.ConnectInfo;
 import ai.chat2db.spi.model.request.SqlStatementExecuteRequest;
 import ai.chat2db.spi.sql.Chat2DBContext;
@@ -167,6 +169,23 @@ class SqlServerExecutorTest {
                     >= results.get(0).getExecutionMetrics().getStartedAtEpochMs());
             assertTrue(results.get(2).getExecutionMetrics().getStartedAtEpochMs()
                     >= results.get(1).getExecutionMetrics().getStartedAtEpochMs());
+        }
+    }
+
+    @Test
+    void goBatchFiltersOnlyTheLegacyPagingColumnOfItsOwnStatement() throws Exception {
+        try (Connection connection = DriverManager.getConnection("jdbc:h2:mem:;MODE=MSSQLServer")) {
+            putContext(connection);
+            Chat2DBContext.getConnectInfo().setDbVersion("10.0");
+            String paged = new SqlServerSqlBuilder().buildPageLimit(PageLimitRequest.builder()
+                    .sql("SELECT 17 AS [ID)] /* outer /* inner */ ) */")
+                    .pageNo(1).pageSize(10).offset(0).build());
+            List<ExecuteResponse> results = new TestSqlServerExecutor().executeAll(
+                    "SELECT 11 AS CAHT2DB_AUTO_ROW_ID;\nGO\n" + paged, connection);
+            assertEquals(2, results.size());
+            assertEquals("CAHT2DB_AUTO_ROW_ID", results.get(0).getHeaderList().get(0).getName());
+            assertEquals(1, results.get(1).getHeaderList().size());
+            assertEquals(List.of("17"), results.get(1).getDataList().get(0).stream().map(ResultCell::getValue).toList());
         }
     }
 
