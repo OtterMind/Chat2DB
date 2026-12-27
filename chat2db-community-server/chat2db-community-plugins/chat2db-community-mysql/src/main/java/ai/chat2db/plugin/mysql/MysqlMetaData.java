@@ -386,7 +386,7 @@ public class MysqlMetaData extends DefaultMetaService implements IDbMetaData {
             if (expression != null) {
                 // SHOW INDEX escapes the stored expression once, including quotes in identifiers.
                 tableIndexColumn.setExpression(expression.replace("\\'", "'").replace("\\\\", "\\"));
-                if (MysqlIndexExpression.isMultiValued(tableIndexColumn.getExpression())) {
+                if (MysqlIndexExpressionValidator.isMultiValued(tableIndexColumn.getExpression())) {
                     // MySQL reports A even though an explicit direction is not legal here.
                     return tableIndexColumn;
                 }

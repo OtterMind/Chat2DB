@@ -77,7 +77,7 @@ class MysqlFunctionalIndexTest {
         connection.setDbVersion("8.0.16");
         rejects(part(IDS));
         connection.setDbVersion("8.0.17");
-        assertEquals(IDS, MysqlIndexExpression.validate(IDS));
+        assertEquals(IDS, MysqlIndexExpressionValidator.validate(IDS));
         connection.setDbType("TIDB");
         rejects(part(REGION));
         assertEquals("INDEX `idx` (`a``b`)", MysqlIndexTypeEnum.NORMAL.buildIndexScript(
@@ -95,7 +95,7 @@ class MysqlFunctionalIndexTest {
                 "JSON_VALUE(attributes, '$.amount' RETURNING DOUBLE NULL ON EMPTY ERROR ON ERROR)",
                 "CAST(attributes->'$.names' AS CHAR(24) ARRAY)",
                 "CAST(attributes->'$.prices' AS DECIMAL(12, 2) ARRAY)")) {
-            assertEquals(expression, MysqlIndexExpression.validate(expression));
+            assertEquals(expression, MysqlIndexExpressionValidator.validate(expression));
         }
     }
 
@@ -107,7 +107,7 @@ class MysqlFunctionalIndexTest {
                 "now()", "RAND(id)", "code + SUM(id)", "1 + 2", "CAST(attributes AS BINARY(4) ARRAY)",
                 "CAST(attributes AS JSON ARRAY)", "CAST(attributes AS UNKNOWN ARRAY)",
                 "lower(code)), ADD KEY i ((code)", "concat(code, 'unterminated)", "(".repeat(1000))) {
-            assertThrows(IllegalArgumentException.class, () -> MysqlIndexExpression.validate(input), input);
+            assertThrows(IllegalArgumentException.class, () -> MysqlIndexExpressionValidator.validate(input), input);
         }
         rejects(part(null));
         rejects(TableIndexColumn.builder().columnName("id").expression(REGION).build());
@@ -122,7 +122,7 @@ class MysqlFunctionalIndexTest {
     @Test
     void keepsDelimitersInsideQuotesAndEscapesStringQuotesUnambiguously() {
         String expression = "concat(`a``b`, 'it\\'s /* not a comment */; )')";
-        assertEquals("concat(`a``b`, 'it''s /* not a comment */; )')", MysqlIndexExpression.validate(expression));
+        assertEquals("concat(`a``b`, 'it''s /* not a comment */; )')", MysqlIndexExpressionValidator.validate(expression));
     }
 
     private static TableIndexColumn part(String sql) {

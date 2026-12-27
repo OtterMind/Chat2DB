@@ -17,7 +17,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /** Validate a single scalar key part without reformatting JSON paths or charset introducers. */
-public final class MysqlIndexExpression {
+public final class MysqlIndexExpressionValidator {
 
     private static final Pattern ARRAY_CAST = Pattern.compile("(?is)^cast\\s*\\(.*\\barray\\s*\\)$");
     private static final String SCALAR_TYPE = "(?:(?:un)?signed(?:\\s+integer)?|date|(?:datetime|time|char)"
@@ -31,7 +31,7 @@ public final class MysqlIndexExpression {
             Pattern.DOTALL);
     private static final Pattern ESCAPE = Pattern.compile("\\\\(.)", Pattern.DOTALL);
 
-    private MysqlIndexExpression() {
+    private MysqlIndexExpressionValidator() {
     }
 
     public static boolean isMultiValued(String sql) {

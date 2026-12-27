@@ -1,6 +1,6 @@
 package ai.chat2db.plugin.mysql.enums.type;
 
-import ai.chat2db.plugin.mysql.MysqlIndexExpression;
+import ai.chat2db.plugin.mysql.MysqlIndexExpressionValidator;
 import ai.chat2db.plugin.mysql.MysqlSqlGuards;
 import ai.chat2db.plugin.mysql.identifier.MysqlIdentifierProcessor;
 import ai.chat2db.community.domain.api.enums.plugin.EditStatusEnum;
@@ -126,8 +126,8 @@ public enum MysqlIndexTypeEnum {
                 if ((this != NORMAL && this != UNIQUE) || column.getColumnName() != null || prefix) {
                     throw new IllegalArgumentException("Invalid functional index key part");
                 }
-                String expression = MysqlIndexExpression.validate(column.getExpression());
-                if (MysqlIndexExpression.isMultiValued(expression)) {
+                String expression = MysqlIndexExpressionValidator.validate(column.getExpression());
+                if (MysqlIndexExpressionValidator.isMultiValued(expression)) {
                     if (hasArray || StringUtils.isNotBlank(column.getAscOrDesc())) {
                         throw new IllegalArgumentException("Only one unordered array key part is allowed per index");
                     }
