@@ -515,25 +515,9 @@ export const DEFAULT_SHORTCUT_CONFIG: Record<ShortcutAction, ShortcutDefinition>
 
 const MODIFIER_ORDER = isMac ? ['meta', 'ctrl', 'alt', 'shift'] : ['ctrl', 'meta', 'alt', 'shift'];
 const MODIFIER_KEYS = new Set(['control', 'ctrl', 'meta', 'cmd', 'command', '⌘', 'alt', 'option', '⌥', 'shift', '⇧']);
-const SINGLE_KEY_SHORTCUTS = new Set([
-  'enter',
-  'escape',
-  'tab',
-  'backspace',
-  'delete',
-  'f1',
-  'f2',
-  'f3',
-  'f4',
-  'f5',
-  'f6',
-  'f7',
-  'f8',
-  'f9',
-  'f10',
-  'f11',
-  'f12',
-]);
+const SINGLE_KEY_SHORTCUTS = new Set(['enter', 'escape', 'tab', 'backspace', 'delete']);
+const FUNCTION_KEY = /^F(?:[1-9]|1[0-2])$/i;
+const isMacFunctionKey = (key: string) => isMac && FUNCTION_KEY.test(key);
 const NON_PRINTABLE_KEY_LABELS: Record<string, string> = {
   ' ': 'Space',
   spacebar: 'Space',
@@ -664,7 +648,8 @@ export const getEventShortcutBinding = (event: KeyboardEvent | React.KeyboardEve
   const keys: string[] = [];
   if (event.metaKey) {
     keys.push('meta');
-  } else if (event.ctrlKey) {
+  }
+  if (event.ctrlKey && (!event.metaKey || isMacFunctionKey(key))) {
     keys.push('ctrl');
   }
   if (event.altKey) {
@@ -681,7 +666,7 @@ export const getEventShortcutBinding = (event: KeyboardEvent | React.KeyboardEve
 export const isShortcutCaptureAllowed = (pressedKeys: Iterable<string>): boolean => {
   const keys = Array.from(pressedKeys, (key) => key.toLowerCase());
   const hasModifierKey = keys.some((key) => MODIFIER_KEYS.has(key));
-  const isAllowedSingleKey = keys.length === 1 && SINGLE_KEY_SHORTCUTS.has(keys[0]);
+  const isAllowedSingleKey = keys.length === 1 && (SINGLE_KEY_SHORTCUTS.has(keys[0]) || FUNCTION_KEY.test(keys[0]));
   return isAllowedSingleKey || (keys.length > 1 && hasModifierKey);
 };
 
@@ -767,9 +752,12 @@ export const shortcutBindingToMonacoKeybinding = (binding: string | null | undef
   let keybinding = 0;
   let keyCode = 0;
 
-  normalizedBinding.split(' + ').forEach((key) => {
+  const keys = normalizedBinding.split(' + ');
+  // On macOS Monaco uses WinCtrl for physical Control. Keep existing non-function shortcuts unchanged.
+  const macFunctionKey = keys.some(isMacFunctionKey);
+  keys.forEach((key) => {
     if (key === '⌘' || key === 'Ctrl') {
-      keybinding |= monacoInstance.KeyMod.CtrlCmd;
+      keybinding |= macFunctionKey && key === 'Ctrl' ? monacoInstance.KeyMod.WinCtrl : monacoInstance.KeyMod.CtrlCmd;
       return;
     }
     if (key === 'Shift') {
@@ -785,6 +773,8 @@ export const shortcutBindingToMonacoKeybinding = (binding: string | null | undef
       keyCode = monacoInstance.KeyCode[`Key${key}`];
     } else if (/^[0-9]$/.test(key)) {
       keyCode = monacoInstance.KeyCode[`Digit${key}`];
+    } else if (FUNCTION_KEY.test(key)) {
+      keyCode = monacoInstance.KeyCode[key];
     } else {
       const keyCodeMap: Record<string, number> = {
         Enter: monacoInstance.KeyCode.Enter,
