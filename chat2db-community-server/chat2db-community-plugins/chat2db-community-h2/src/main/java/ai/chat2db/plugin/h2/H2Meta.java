@@ -3,6 +3,7 @@ package ai.chat2db.plugin.h2;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
+import java.sql.SQLException;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -22,6 +23,9 @@ import ai.chat2db.community.domain.api.model.view.*;
 import ai.chat2db.plugin.h2.identifier.H2IdentifierProcessor;
 import ai.chat2db.spi.DefaultSQLExecutor;
 import ai.chat2db.spi.ISQLIdentifierProcessor;
+import ai.chat2db.spi.model.request.TablesPageRequest;
+import ai.chat2db.spi.model.request.TablesRequest;
+import ai.chat2db.spi.model.response.TablesPageResponse;
 import ai.chat2db.spi.util.SortUtils;
 import jakarta.validation.constraints.NotEmpty;
 import lombok.extern.slf4j.Slf4j;
@@ -43,6 +47,63 @@ public class H2Meta extends DefaultMetaService implements IDbMetaData {
         List<Schema> schemas = DefaultSQLExecutor.getInstance().schemas(connection, databaseName, null);
         return SortUtils.sortSchema(schemas, SYSTEM_SCHEMAS);
     }
+
+    // H2 JDBC metadata always uses backslash for LIKE patterns, even when
+    // DEFAULT_ESCAPE changes the escape character reported for SQL.
+    private static String literalPattern(String name) {
+        return name == null ? null : name.replace("\\", "\\\\").replace("_", "\\_").replace("%", "\\%");
+    }
+
+    private static String schemaPattern(Connection connection, String schema, String table) {
+        // Keep catalog-wide listings intact. Unqualified table details belong to the current schema.
+        if (table == null || StringUtils.isNotEmpty(schema)) {
+            return literalPattern(schema);
+        }
+        try {
+            return literalPattern(connection.getSchema());
+        } catch (SQLException e) {
+            throw new IllegalStateException("Cannot determine the current H2 schema", e);
+        }
+    }
+
+    @Override
+    public List<Table> tables(Connection connection, TablesRequest request) {
+        return super.tables(connection, request.getDatabaseName(),
+            schemaPattern(connection, request.getSchemaName(), request.getTableName()), literalPattern(request.getTableName()));
+    }
+
+    @Override
+    public TablesPageResponse tables(Connection connection, TablesPageRequest request) {
+        // The paged API takes a search pattern, unlike TablesRequest.
+        List<Table> matches = super.tables(connection, request.getDatabaseName(), literalPattern(request.getSchemaName()),
+            request.getTableNamePattern());
+        List<Table> page = matches.stream()
+            .sorted(Comparator.comparing(Table::getName, String.CASE_INSENSITIVE_ORDER))
+            .skip((long) (request.getPageNo() - 1) * request.getPageSize())
+            .limit(request.getPageSize())
+            .collect(Collectors.toList());
+        return TablesPageResponse.of(page, (long) matches.size(), request.getPageNo(), request.getPageSize());
+    }
+
+    @Override
+    public List<String> tableNames(Connection connection, String databaseName, String schemaName, String tableName) {
+        return super.tableNames(connection, databaseName, schemaPattern(connection, schemaName, tableName),
+            literalPattern(tableName));
+    }
+
+    @Override
+    public List<TableColumn> columns(Connection connection, String databaseName, String schemaName, String tableName) {
+        return super.columns(connection, databaseName, schemaPattern(connection, schemaName, tableName),
+            literalPattern(tableName));
+    }
+
+    @Override
+    public List<TableColumn> columns(Connection connection, String databaseName, String schemaName, String tableName,
+        String columnName) {
+        return super.columns(connection, databaseName, schemaPattern(connection, schemaName, tableName),
+            literalPattern(tableName), literalPattern(columnName));
+    }
+
     @Override
     public String tableDDL(Connection connection, @NotEmpty String databaseName, String schemaName,
         @NotEmpty String tableName) {
@@ -52,7 +113,8 @@ public class H2Meta extends DefaultMetaService implements IDbMetaData {
     private String getDDL(Connection connection, String databaseName, String schemaName, String tableName) {
         try {
             List<String> columnDefinitions = new ArrayList<>();
-            try (ResultSet columns = connection.getMetaData().getColumns(databaseName, schemaName, tableName, null)) {
+            try (ResultSet columns = connection.getMetaData().getColumns(databaseName,
+                schemaPattern(connection, schemaName, tableName), literalPattern(tableName), null)) {
                 while (columns.next()) {
                     String columnName = columns.getString("COLUMN_NAME");
                     String columnType = columns.getString("TYPE_NAME");
