@@ -31,6 +31,41 @@ class InformixSqlBuilderTest {
     }
 
     @Test
+    void selectAndCountSeparateTheDatabaseFromTheOwnerWithAColon() {
+        ISqlBuilder builder = new InformixMetaData().getSqlBuilder();
+        assertEquals("SELECT * FROM xfxt:'xfxt'.gjzbx05",
+                builder.dql().buildSelectTable("xfxt", "xfxt", "gjzbx05"));
+        assertEquals("SELECT COUNT(1) FROM inventory:'Alice'.orders",
+                builder.dql().buildSelectCount("inventory", "Alice", "orders"));
+    }
+
+    @Test
+    void tableQueriesKeepDatabaseAndOwnerInTheirOwnSlots() {
+        InformixSqlBuilder builder = new InformixSqlBuilder();
+        assertEquals("SELECT * FROM inventory:orders", builder.buildSelectTable("inventory", null, "orders"));
+        assertEquals("SELECT * FROM 'Alice'.orders", builder.buildSelectTable("  ", "Alice", "orders"));
+        assertEquals("SELECT COUNT(1) FROM orders", builder.buildSelectCount(null, " ", "orders"));
+    }
+
+    @Test
+    void queriesKeepDatabaseAndServerUndelimitedWhileEscapingOwnerAndTable() {
+        InformixSqlBuilder builder = new InformixSqlBuilder();
+        assertEquals("SELECT * FROM sales_db@east_2:'team''o'.\"order.\"\"items\"",
+                builder.buildSelectTable("sales_db@east_2", "team'o", "order.\"items"));
+        assertEquals("SELECT COUNT(1) FROM 销售库:orders",
+                builder.buildSelectCount("销售库", null, "orders"));
+        assertEquals("SELECT * FROM 'Alice'.订单", builder.buildSelectTable(null, "Alice", "订单"));
+    }
+
+    @Test
+    void rejectMalformedDatabaseQualifiers() {
+        InformixSqlBuilder builder = new InformixSqlBuilder();
+        for (String database : List.of("sales-db", "db:", "db.other", "db@", "db@@east", "\"db\"")) {
+            assertThrows(BusinessException.class, () -> builder.buildSelectTable(database, null, "orders"), database);
+        }
+    }
+
+    @Test
     void buildAlterTableUsesRenameTableSyntaxWhenNameChanges() {
         InformixSqlBuilder builder = new InformixSqlBuilder();
         Table oldTable = table("orders", List.of());

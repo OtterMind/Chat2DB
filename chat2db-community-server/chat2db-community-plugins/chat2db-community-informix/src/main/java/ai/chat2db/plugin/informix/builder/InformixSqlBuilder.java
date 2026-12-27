@@ -6,6 +6,7 @@ import ai.chat2db.community.domain.api.model.metadata.Table;
 import ai.chat2db.community.domain.api.model.metadata.TableColumn;
 import ai.chat2db.community.domain.api.model.metadata.TableIndex;
 import ai.chat2db.community.domain.api.model.metadata.TableIndexColumn;
+import ai.chat2db.community.tools.exception.ParamBusinessException;
 import ai.chat2db.plugin.informix.InformixMetaData;
 import ai.chat2db.plugin.informix.parser.InformixSqlParser;
 import ai.chat2db.plugin.informix.validation.InformixTableModificationValidator;
@@ -19,13 +20,39 @@ import java.util.Set;
 
 import static ai.chat2db.plugin.informix.constant.InformixExplainConstants.EXPLAIN_PREFIX;
 import static ai.chat2db.plugin.informix.constant.InformixSqlBuilderConstants.*;
+import static ai.chat2db.spi.constant.DefaultSqlBuilderConstants.SQL_SELECT_2;
+import static ai.chat2db.spi.constant.DefaultSqlBuilderConstants.SQL_SELECT_COUNT_FROM;
 
-/** Informix table alterations and the EXPLAIN command handled by its executor. */
+/** Informix table queries, alterations and the EXPLAIN command handled by its executor. */
 public class InformixSqlBuilder extends DefaultSqlBuilder {
 
+    private static final String SIMPLE_IDENTIFIER = "[\\p{L}_][\\p{L}0-9_$]*";
     private static final Set<String> LENGTH_TYPES = Set.of("CHAR", "CHARACTER", "NCHAR", "VARCHAR", "NVARCHAR",
             "LVARCHAR", "DECIMAL", "DEC", "NUMERIC", "MONEY");
     private static final Set<String> SCALE_TYPES = Set.of("DECIMAL", "DEC", "NUMERIC", "MONEY");
+
+    @Override
+    public String buildSelectTable(String databaseName, String schemaName, String tableName) {
+        return SQL_SELECT_2 + queryTable(databaseName, schemaName, tableName);
+    }
+
+    @Override
+    public String buildSelectCount(String databaseName, String schemaName, String tableName) {
+        return SQL_SELECT_COUNT_FROM + queryTable(databaseName, schemaName, tableName);
+    }
+
+    private static String queryTable(String database, String owner, String table) {
+        // Ordinary identifiers in the database locale also work without DELIMIDENT.
+        String target = ownerPrefix(owner) + (table.matches(SIMPLE_IDENTIFIER) ? table : identifier(table));
+        if (StringUtils.isBlank(database)) {
+            return target;
+        }
+        // Informix permits database@server here, but never a delimited database name.
+        if (!database.matches(SIMPLE_IDENTIFIER + "(?:@" + SIMPLE_IDENTIFIER + ")?")) {
+            throw new ParamBusinessException();
+        }
+        return database + ":" + target;
+    }
 
     @Override
     public String buildExplain(String sql) {
@@ -143,10 +170,13 @@ public class InformixSqlBuilder extends DefaultSqlBuilder {
     }
 
     private static String qualifiedTable(String owner, String name) {
+        return ownerPrefix(owner) + identifier(name);
+    }
+
+    private static String ownerPrefix(String owner) {
         // Informix accepts a quoted owner string in ANSI and non-ANSI databases,
         // including connections without DELIMIDENT. It also preserves owner case.
-        String prefix = StringUtils.isBlank(owner) ? "" : "'" + owner.replace("'", "''") + "'.";
-        return prefix + identifier(name);
+        return StringUtils.isBlank(owner) ? "" : "'" + owner.replace("'", "''") + "'.";
     }
 
     private static String identifier(String name) {
