@@ -5,7 +5,7 @@ globalObj.__RUNTIME_ENV__ = 'community';
 globalObj.__ENV__ = 'test';
 globalObj.window = {};
 
-if (typeof globalThis.navigator === 'undefined') {
+if (typeof globalThis.navigator === 'undefined' || globalThis.navigator.userAgent.startsWith('Node.js')) {
   Object.defineProperty(globalThis, 'navigator', {
     value: { userAgent: 'Mac' },
     configurable: true,
@@ -70,6 +70,7 @@ async function runShortcutTests() {
   const mockMonaco = {
     KeyMod: {
       CtrlCmd: 2048,
+      WinCtrl: 256,
       Shift: 1024,
       Alt: 512,
     },
@@ -116,6 +117,18 @@ async function runShortcutTests() {
     const config = getEffectiveShortcutConfig(action, { [action]: { binding } });
     assert.equal(shortcutBindingToMonacoKeybinding(config.binding, monaco), functionKeys[key], key);
   }
+  const f8 = { key: 'F8', code: 'F8' };
+  const ctrlF8 = getEventShortcutBinding({ ...f8, ctrlKey: true } as KeyboardEvent);
+  const isMac = platformModifier === '⌘';
+  const control = isMac ? monaco.KeyMod.WinCtrl : monaco.KeyMod.CtrlCmd;
+  assert.equal(shortcutBindingToMonacoKeybinding(ctrlF8, monaco), control | functionKeys.F8);
+  if (isMac) {
+    const cmdF8 = getEventShortcutBinding({ ...f8, metaKey: true } as KeyboardEvent);
+    const both = getEventShortcutBinding({ ...f8, metaKey: true, ctrlKey: true } as KeyboardEvent);
+    assert.equal(shortcutBindingToMonacoKeybinding(cmdF8, monaco), monaco.KeyMod.CtrlCmd | functionKeys.F8);
+    assert.equal(shortcutBindingToMonacoKeybinding(both, monaco), monaco.KeyMod.CtrlCmd | control | functionKeys.F8);
+  }
+
   assert.equal(shortcutBindingToMonacoKeybinding('shift + f5', monaco), monaco.KeyMod.Shift | functionKeys.F5);
   assert.equal(isShortcutCaptureAllowed(['F13']), false);
   assert.equal(shortcutBindingToMonacoKeybinding('F13', monaco), null);
