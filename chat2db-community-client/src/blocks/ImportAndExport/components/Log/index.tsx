@@ -95,10 +95,17 @@ const Log = (props: IProps) => {
       });
     };
 
+    const loadTaskDetails = async () => {
+      const details = await importExportServices.getTaskDetails({ taskId });
+      // A task that is no longer visible can return a successful response without data.
+      if (!details) throw new Error('Task details unavailable');
+      return details;
+    };
+
     const poll = async () => {
       let details: ImportExportTaskDetails;
       try {
-        details = await importExportServices.getTaskDetails({ taskId });
+        details = await loadTaskDetails();
       } catch {
         if (!active) return;
         setProgressLoadFailed(true);
@@ -142,7 +149,7 @@ const Log = (props: IProps) => {
     const initialize = async () => {
       try {
         const [details, latestEvents] = await Promise.all([
-          importExportServices.getTaskDetails({ taskId }),
+          loadTaskDetails(),
           importExportServices.getTaskEvents({ taskId, limit: TASK_EVENT_INITIAL_PAGE_SIZE }),
         ]);
         if (!active) return;

@@ -28,7 +28,7 @@ test('a failed progress refresh is visible until this task recovers', async (t) 
   const requests: number[] = [];
   const cursors: Array<number | undefined> = [];
   const running = { status: 'RUNNING', progress: 35, processedRows: 3500 };
-  let loadDetails = async () => running;
+  let loadDetails: () => Promise<typeof running | null | undefined> = async () => running;
   mockModule('@/service/importExport', {
     getTaskDetails: async ({ taskId }: { taskId: number }) => {
       requests.push(taskId);
@@ -92,6 +92,19 @@ test('a failed progress refresh is visible until this task recovers', async (t) 
     assert.equal(container.querySelector('[role="status"]'), null);
     await tick(ACTIVE_TASK_POLL_INTERVAL);
     assert.deepEqual(requests, [1, 1, 1, 1, 2, 2, 3, 3]);
+
+    loadDetails = async () => null;
+    await tick(ACTIVE_TASK_POLL_INTERVAL);
+    assert.match(container.textContent!, /35%/);
+    assert.equal(container.querySelector('[role="status"]')?.textContent, 'workspace.task.progress.loadFailed');
+    loadDetails = async () => undefined;
+    await render(4);
+    assert.doesNotMatch(container.textContent!, /35%/);
+    assert.match(container.textContent!, /workspace\.task\.events\.loadFailed/);
+    loadDetails = async () => running;
+    await tick(FAILED_TASK_POLL_INTERVAL);
+    assert.match(container.textContent!, /35%/);
+    assert.equal(container.querySelector('[role="status"]'), null);
   } finally {
     act(() => root.unmount());
     dom.window.close();
