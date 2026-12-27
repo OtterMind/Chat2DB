@@ -67,7 +67,7 @@ public class DefaultSQLExecutor implements ICommandExecutor {
     // Current-page exports replay the executed SQL without the original page request. Check both
     // ends of the generated wrapper, without parsing the user's (potentially large) inner query.
     private static final Pattern PAGE_ROW_ID = Pattern.compile(
-            "\\s*SELECT \\* FROM \\(\\s*SELECT TMP_PAGE\\.\\*,\\s*"
+            "^\\s*+SELECT \\* FROM \\(\\s*+SELECT TMP_PAGE\\.\\*,\\s*+"
                     + "(?:(?<rownum>ROWNUM)|(?<db2>ROWNUMBER\\(\\) OVER\\(\\) AS)"
                     + "|ROW_NUMBER\\(\\) OVER\\(ORDER BY \\(SELECT NULL\\)\\) AS) "
                     + "(?<alias>CHAT2DB_AUTO_ROW_ID|CAHT2DB_AUTO_ROW_ID) FROM \\(", Pattern.CASE_INSENSITIVE);

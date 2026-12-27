@@ -70,6 +70,15 @@ class OscarPageResultTest {
     }
 
     @Test
+    void exportRecognizesOnlyAPageWrapperAtTheStartOfTheStatement() {
+        String wrapper = " \r\n\tselect * from (\n SELECT TMP_PAGE.*,\t rownum CHAT2DB_AUTO_ROW_ID FROM ( "
+                + SQL + " ) TMP_PAGE WHERE ROWNUM <= 2 ) WHERE CHAT2DB_AUTO_ROW_ID > 1;\r\n";
+        assertExport(wrapper, List.of("ID", "LABEL"), List.of("22", "two"));
+        assertExport("SELECT * FROM (" + wrapper.strip().replace(";", "") + ") USER_ROWS",
+                List.of("ID", "LABEL", "CHAT2DB_AUTO_ROW_ID"), List.of("22", "two", "2"));
+    }
+
+    @Test
     void firstPageAndRawExportKeepBothUserAliases() {
         String sql = "SELECT ID AS CHAT2DB_AUTO_ROW_ID, LABEL AS CAHT2DB_AUTO_ROW_ID FROM SAMPLE_ROWS WHERE ID = 11";
         ExecuteResponse result = executor.execute(page(sql, 1)).get(0);
