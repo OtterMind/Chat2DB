@@ -250,6 +250,7 @@ export default {
   'workspace.task.resume.confirmSource': 'Continues after the checkpoint; the source file must stay unchanged.',
   'workspace.task.resume.confirmReplay': 'The last batch that reached the database after the checkpoint (≤ 500 rows) is replayed; a unique key on the target table reports a conflict, so switch to the skip policy or delete that range first.',
   'workspace.task.errorFile.download': 'Download error file',
+  'workspace.task.progress.loadFailed': 'Unable to refresh task progress. Retrying...',
   'workspace.task.progress.rows': 'Processed {1} row(s)',
   'workspace.task.progress.rowsOfTotal': 'Processed {1} / {2} rows',
   'workspace.task.progress.rate': '{1} rows/s',

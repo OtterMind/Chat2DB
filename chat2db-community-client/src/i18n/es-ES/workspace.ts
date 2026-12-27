@@ -234,6 +234,7 @@ export default {
   'workspace.task.resume.confirmSource': 'Continúa después del checkpoint; el archivo de origen debe permanecer sin cambios.',
   'workspace.task.resume.confirmReplay': 'El último lote que llegó a la base de datos después del checkpoint (≤ 500 filas) se vuelve a aplicar; si la tabla destino tiene una clave única se producirá un conflicto, así que cambia a la política de omisión o elimina ese rango primero.',
   'workspace.task.errorFile.download': 'Descargar archivo de errores',
+  'workspace.task.progress.loadFailed': 'No se pudo actualizar el progreso de la tarea. Reintentando...',
   'workspace.task.progress.rows': '{1} fila(s) procesada(s)',
   'workspace.task.progress.rowsOfTotal': '{1} / {2} filas procesadas',
   'workspace.task.progress.rate': '{1} filas/s',

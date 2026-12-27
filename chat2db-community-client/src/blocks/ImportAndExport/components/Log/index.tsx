@@ -19,6 +19,7 @@ import i18n from '@/i18n';
 import { useImportExportStore } from '@/store/importExport';
 import {
   ACTIVE_TASK_POLL_INTERVAL,
+  FAILED_TASK_POLL_INTERVAL,
   mergeTaskEvents,
   TASK_EVENT_INITIAL_PAGE_SIZE,
   TASK_EVENT_PAGE_SIZE,
@@ -47,6 +48,7 @@ const Log = (props: IProps) => {
   const [initialLoading, setInitialLoading] = useState(true);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [followLatest, setFollowLatest] = useState(true);
+  const [progressLoadFailed, setProgressLoadFailed] = useState(false);
   const [eventsLoadFailed, setEventsLoadFailed] = useState(false);
   const onTaskChangeRef = useRef(props.onTaskChange);
   const viewportContainerRef = useRef<HTMLDivElement>(null);
@@ -81,6 +83,7 @@ const Log = (props: IProps) => {
     setInitialLoading(true);
     setLoadingOlder(false);
     setFollowLatest(true);
+    setProgressLoadFailed(false);
     setEventsLoadFailed(false);
 
     const updateEvents = (incomingEvents: ImportExportTaskEvent[]) => {
@@ -97,11 +100,14 @@ const Log = (props: IProps) => {
       try {
         details = await importExportServices.getTaskDetails({ taskId });
       } catch {
-        if (active) timer = setTimeout(poll, 1500);
+        if (!active) return;
+        setProgressLoadFailed(true);
+        timer = setTimeout(poll, FAILED_TASK_POLL_INTERVAL);
         return;
       }
       if (!active) return;
 
+      setProgressLoadFailed(false);
       setTaskDetails(details);
       onTaskChangeRef.current?.(details);
 
@@ -155,7 +161,7 @@ const Log = (props: IProps) => {
       } catch {
         if (!active) return;
         setEventsLoadFailed(true);
-        timer = setTimeout(initialize, 1500);
+        timer = setTimeout(initialize, FAILED_TASK_POLL_INTERVAL);
       }
     };
 
@@ -298,7 +304,7 @@ const Log = (props: IProps) => {
       ? 'success'
       : taskDetails.status === ImportExportTaskStatus.FAILED
       ? 'exception'
-      : taskDetails.status === ImportExportTaskStatus.RUNNING
+      : taskDetails.status === ImportExportTaskStatus.RUNNING && !progressLoadFailed
       ? 'active'
       : 'normal';
   return (
@@ -356,7 +362,12 @@ const Log = (props: IProps) => {
             {progress}%
           </span>
         </div>
-        {progressSummary && (
+        {progressLoadFailed && (
+          <div role="status" className={styles.progressSummary}>
+            {i18n('workspace.task.progress.loadFailed')}
+          </div>
+        )}
+        {!progressLoadFailed && progressSummary && (
           <div className={styles.progressSummary}>
             {progressSummary.totalRows !== null
               ? i18n(

@@ -231,6 +231,7 @@ export default {
   'workspace.task.resume.confirmSource': '체크포인트 이후부터 계속하며 원본 파일은 변경되지 않아야 합니다.',
   'workspace.task.resume.confirmReplay': '취소 직전에 DB에 기록되었지만 체크포인트에 포함되지 않은 마지막 배치(≤500행)는 재생됩니다. 대상 테이블에 고유 키가 있으면 충돌하므로 건너뛰기 정책으로 바꾸거나 해당 범위를 먼저 삭제하세요.',
   'workspace.task.errorFile.download': '오류 파일 다운로드',
+  'workspace.task.progress.loadFailed': '작업 진행률을 업데이트할 수 없습니다. 다시 시도하는 중...',
   'workspace.task.progress.rows': '{1}개 행 처리됨',
   'workspace.task.progress.rowsOfTotal': '{1} / {2}개 행 처리됨',
   'workspace.task.progress.rate': '{1} 행/초',

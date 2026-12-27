@@ -242,6 +242,7 @@ export default {
   'workspace.task.resume.confirmSource': '从 checkpoint 之后继续，源文件需保持不变。',
   'workspace.task.resume.confirmReplay': '取消瞬间已落库但未计入 checkpoint 的最后一批（≤500 行）会重放，目标表有唯一键时会报冲突，建议改用跳过策略或先删除该范围。',
   'workspace.task.errorFile.download': '下载错误文件',
+  'workspace.task.progress.loadFailed': '任务进度更新失败，正在重试...',
   'workspace.task.progress.rows': '已处理 {1} 行',
   'workspace.task.progress.rowsOfTotal': '已处理 {1} / {2} 行',
   'workspace.task.progress.rate': '{1} 行/秒',
