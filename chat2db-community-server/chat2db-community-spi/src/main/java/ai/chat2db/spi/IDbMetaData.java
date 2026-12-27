@@ -30,6 +30,8 @@ import jakarta.validation.constraints.NotEmpty;
 
 import java.sql.Connection;
 import java.util.List;
+import java.util.Optional;
+import java.util.function.UnaryOperator;
 
 /**
  * Provides dialect-specific database metadata and helper components.
@@ -71,6 +73,11 @@ public interface IDbMetaData {
     List<TableColumn> columns(Connection connection, ColumnMetadataRequest columnMetadataRequest);
 
     List<TableIndex> indexes(Connection connection, TableMetadataRequest tableMetadataRequest);
+
+    /** Formats a raw JDBC snapshot expression as a key part for same-dialect structure diffs. */
+    default Optional<UnaryOperator<String>> indexExpressionFormatter() {
+        return Optional.empty();
+    }
 
     Function function(Connection connection, FunctionMetadataRequest functionMetadataRequest);
 

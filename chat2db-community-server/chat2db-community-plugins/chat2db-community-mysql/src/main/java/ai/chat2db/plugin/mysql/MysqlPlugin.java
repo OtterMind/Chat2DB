@@ -12,6 +12,9 @@ import ai.chat2db.spi.IRoutineManager;
 import ai.chat2db.community.domain.api.config.DBConfig;
 import ai.chat2db.spi.util.FileUtils;
 
+import java.util.Optional;
+import java.util.function.UnaryOperator;
+
 public class MysqlPlugin extends MysqlSyntaxPlugin implements IPlugin {
 
     private DBConfig dbConfig;
@@ -51,6 +54,11 @@ public class MysqlPlugin extends MysqlSyntaxPlugin implements IPlugin {
     }
 
     private static final class NativeMysqlMetaData extends MysqlMetaData {
+
+        @Override
+        public Optional<UnaryOperator<String>> indexExpressionFormatter() {
+            return Optional.of(MysqlIndexExpression::format);
+        }
 
         @Override
         public ResultSetEditorMetadata resolveResultSetEditorMetadata(TableColumn column) {
