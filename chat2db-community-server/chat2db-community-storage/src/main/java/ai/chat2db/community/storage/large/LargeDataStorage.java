@@ -8,11 +8,11 @@ import cn.hutool.core.io.FileUtil;
 import com.alibaba.fastjson2.JSON;
 import com.google.common.collect.Lists;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
@@ -22,10 +22,10 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.List;
-import java.util.Map;
+import java.util.NavigableSet;
+import java.util.TreeSet;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentSkipListMap;
-import java.util.stream.Collectors;
 
 @Slf4j
 public class LargeDataStorage<T> implements IWorkspaceLocalStorage<T> {
@@ -41,6 +41,9 @@ public class LargeDataStorage<T> implements IWorkspaceLocalStorage<T> {
     protected final String filePath;
 
     private final int limit;
+    private final Class<T> clazz;
+    // An unreadable detail is not a deletion. Keep its ID when rewriting or restoring the index.
+    private final NavigableSet<Long> unloadedIds = new TreeSet<>();
 
     protected LargeDataStorage(String name, Class<T> clazz, int limit) {
         this(name, clazz, limit, DB_STORAGE_PATH);
@@ -59,6 +62,7 @@ public class LargeDataStorage<T> implements IWorkspaceLocalStorage<T> {
         this.storageDir = storageBasePath + File.separator + storageDirectoryName;
         this.filePath = storageDir + File.separator + indexName + ".json";
         this.limit = limit;
+        this.clazz = clazz;
         if (!FileUtil.exist(filePath)) {
             FileUtil.writeUtf8String("", filePath);
         } else {
@@ -66,11 +70,7 @@ public class LargeDataStorage<T> implements IWorkspaceLocalStorage<T> {
                 if (StringUtils.isNotBlank(line)) {
                     try {
                         Long id = Long.parseLong(line.trim());
-                        String detail = FileUtil.readUtf8String(detailFilePath(id));
-                        if (StringUtils.isNotBlank(detail)) {
-                            T t = JSON.parseObject(detail, clazz);
-                            dataMap.put(id, t);
-                        }
+                        loadDetail(id);
                     } catch (Exception e) {
                         log.error("LargeDataStorage error", e);
                     }
@@ -83,14 +83,31 @@ public class LargeDataStorage<T> implements IWorkspaceLocalStorage<T> {
         return storageDir + File.separator + id + ".json";
     }
 
+    private void loadDetail(Long id) {
+        if (dataMap.containsKey(id)) {
+            return;
+        }
+        try {
+            T detail = JSON.parseObject(Files.readString(Path.of(detailFilePath(id))), clazz);
+            if (detail == null) {
+                throw new IllegalStateException("Empty storage detail " + id);
+            }
+            dataMap.put(id, detail);
+            unloadedIds.remove(id);
+        } catch (IOException | RuntimeException failure) {
+            unloadedIds.add(id);
+            throw new IllegalStateException("Cannot load storage detail " + id, failure);
+        }
+    }
+
     @Override
-    public List<T> getDataList() {
+    public synchronized List<T> getDataList() {
         return Lists.newArrayList(dataMap.values());
     }
 
 
     @Override
-    public T getById(Long id) {
+    public synchronized T getById(Long id) {
         if (id == null) {
             return null;
         }
@@ -102,104 +119,25 @@ public class LargeDataStorage<T> implements IWorkspaceLocalStorage<T> {
         if (data == null) {
             return null;
         }
-        try {
-            if (limit > 0 && dataMap.size() >= limit) {
-                Map.Entry<Long, T> entry = dataMap.pollFirstEntry();
-                if (entry != null) {
-                    saveDataList();
-                    deleteDetailData(entry.getKey());
-                }
-            }
-            Long id = LocalStorageConverter.ensureId(data, this::generateId);
-
-            saveDetailData(id, data);
-            if (!dataMap.containsKey(id)) {
-                FileUtil.appendUtf8String(id + "\n", filePath);
-            }
-            dataMap.put(id, data);
-
-            return id;
-        } catch (Exception e) {
-            throw new RuntimeException(e);
-        }
+        Long id = LocalStorageConverter.ensureId(data, this::generateId);
+        upsertDataStrict(id, data);
+        return id;
     }
-
-    protected void saveDetailData(Long id, T data) {
-        if (data == null) {
-            return;
-        }
-        if (id == null) {
-            return;
-        }
-        try {
-            writeUtf8Atomically(Path.of(detailFilePath(id)), JSON.toJSONString(data));
-        } catch (Exception e) {
-            throw new RuntimeException(e);
-        }
-    }
-
 
     @Override
     public synchronized void update(T data) {
-        if (data == null) {
-            return;
-        }
-        try {
-            Long id = LocalStorageConverter.getId(data);
-            if (id == null) {
-                return;
-            }
-            T before = dataMap.get(id);
-            if (before == null) {
-                return;
-            }
-            before = getAfterSave(before, data);
-            dataMap.put(id, before);
-            saveDetailData(id, before);
-        } catch (Exception e) {
-            throw new RuntimeException(e);
+        Long id = LocalStorageConverter.getId(data);
+        T before = getById(id);
+        if (before != null) {
+            // The merge mutates its first argument. Keep the published object intact until the write succeeds.
+            T copy = JSON.parseObject(JSON.toJSONString(before), clazz);
+            replaceData(id, getAfterSave(copy, data));
         }
     }
 
     @Override
     public synchronized void delete(Long id) {
-        if (id == null) {
-            return;
-        }
-        dataMap.remove(id);
-        saveDataList();
-        deleteDetailData(id);
-    }
-
-    protected void deleteDetailData(Long id) {
-        if (id == null) {
-            return;
-        }
-        try {
-            FileUtil.del(detailFilePath(id));
-        } catch (Exception e) {
-            log.error("deleteDetailData error", e);
-        }
-    }
-
-    protected void saveDataList() {
-        try {
-            saveDataListOrThrow();
-        } catch (Exception e) {
-            log.error("saveDataList error", e);
-        }
-    }
-
-    protected void saveDataListOrThrow() {
-        List<Long> dataList = dataMap.keySet().stream().toList();
-        String data = CollectionUtils.isNotEmpty(dataList)
-                ? dataList.stream().map(String::valueOf).collect(Collectors.joining("\n")) + "\n"
-                : "";
-        try {
-            writeUtf8Atomically(Path.of(filePath), data);
-        } catch (IOException e) {
-            throw new RuntimeException(e);
-        }
+        removeDataStrict(id);
     }
 
     public Long generateId() {
@@ -210,7 +148,18 @@ public class LargeDataStorage<T> implements IWorkspaceLocalStorage<T> {
         if (id == null || data == null || !dataMap.containsKey(id)) {
             return;
         }
-        saveDetailData(id, data);
+        try {
+            saveDetailData(id, data);
+        } catch (RuntimeException failure) {
+            // A caller may have edited the same mutable instance returned by getById.
+            try {
+                String previous = Files.readString(Path.of(detailFilePath(id)));
+                dataMap.put(id, JSON.parseObject(previous, clazz));
+            } catch (IOException | RuntimeException restoreFailure) {
+                failure.addSuppressed(restoreFailure);
+            }
+            throw failure;
+        }
         dataMap.put(id, data);
     }
 
@@ -218,43 +167,140 @@ public class LargeDataStorage<T> implements IWorkspaceLocalStorage<T> {
         if (id == null || data == null) {
             throw new IllegalArgumentException("id and data are required");
         }
-        T previous = dataMap.get(id);
-        saveDetailData(id, data);
-        dataMap.put(id, data);
-        if (previous != null) {
+        if (dataMap.containsKey(id)) {
+            replaceData(id, data);
             return;
         }
-        try {
-            saveDataListOrThrow();
-        } catch (RuntimeException e) {
-            dataMap.remove(id);
-            deleteDetailData(id);
-            throw e;
+
+        if (unloadedIds.contains(id)) {
+            // The ID is already on disk, so no index write or eviction is needed.
+            saveDetailData(id, data);
+            unloadedIds.remove(id);
+            dataMap.put(id, data);
+            return;
         }
+        Long evictedId = null;
+        if (limit > 0 && dataMap.size() + unloadedIds.size() >= limit) {
+            // Eviction needs the original detail for rollback. Retry before writing anything.
+            if (!unloadedIds.isEmpty() && (dataMap.isEmpty() || unloadedIds.first() < dataMap.firstKey())) {
+                loadDetail(unloadedIds.first());
+            }
+            evictedId = dataMap.firstKey();
+        }
+        saveDetailData(id, data);
+        changeIndex(id, data, evictedId);
     }
 
     protected synchronized T removeDataStrict(Long id) {
-        if (id == null) {
+        if (id != null && unloadedIds.contains(id)) {
+            loadDetail(id);
+        }
+        if (id == null || !dataMap.containsKey(id)) {
             return null;
         }
-        T removed = dataMap.remove(id);
-        if (removed == null) {
-            return null;
+        return changeIndex(null, null, id);
+    }
+
+    // Readers share the write lock so they cannot observe a tentative insert, eviction or delete.
+    private T changeIndex(Long addedId, T added, Long removedId) {
+        T removed = removedId == null ? null : dataMap.remove(removedId);
+        if (addedId != null) {
+            dataMap.put(addedId, added);
         }
         try {
             saveDataListOrThrow();
-            Files.deleteIfExists(Path.of(detailFilePath(id)));
-            return removed;
-        } catch (Exception e) {
-            dataMap.put(id, removed);
-            try {
-                saveDetailData(id, removed);
-                saveDataListOrThrow();
-            } catch (RuntimeException rollbackFailure) {
-                e.addSuppressed(rollbackFailure);
+            if (removedId != null) {
+                deleteDetailData(removedId);
             }
-            throw e instanceof RuntimeException runtimeException
-                    ? runtimeException : new RuntimeException(e);
+            return removed;
+        } catch (RuntimeException failure) {
+            if (addedId != null) {
+                dataMap.remove(addedId);
+            }
+            if (removedId != null) {
+                dataMap.put(removedId, removed);
+                try {
+                    if (Files.notExists(Path.of(detailFilePath(removedId)))) {
+                        saveDetailData(removedId, removed);
+                    }
+                } catch (RuntimeException restoreFailure) {
+                    failure.addSuppressed(restoreFailure);
+                }
+            }
+            boolean indexRestored = restoreIndex(failure);
+            if (indexRestored && addedId != null) {
+                try {
+                    deleteDetailData(addedId);
+                } catch (RuntimeException cleanupFailure) {
+                    if (cleanupFailure != failure) {
+                        failure.addSuppressed(cleanupFailure);
+                    }
+                }
+            }
+            throw failure;
+        }
+    }
+
+    private boolean restoreIndex(RuntimeException failure) {
+        try {
+            saveDataListOrThrow();
+            return true;
+        } catch (RuntimeException rollbackFailure) {
+            if (rollbackFailure != failure) {
+                failure.addSuppressed(rollbackFailure);
+            }
+            // A write can fail before or after the move. Never delete a detail still referenced on disk.
+            try {
+                return Files.readString(Path.of(filePath)).equals(indexContent());
+            } catch (IOException | RuntimeException readFailure) {
+                failure.addSuppressed(readFailure);
+                return false;
+            }
+        }
+    }
+
+    protected void saveDetailData(Long id, T data) {
+        if (data == null || id == null) {
+            return;
+        }
+        try {
+            writeUtf8Atomically(Path.of(detailFilePath(id)), JSON.toJSONString(data));
+        } catch (IOException e) {
+            throw new UncheckedIOException("Failed to save storage detail " + id, e);
+        }
+    }
+
+    protected void deleteDetailData(Long id) {
+        if (id == null) {
+            return;
+        }
+        try {
+            Files.deleteIfExists(Path.of(detailFilePath(id)));
+        } catch (IOException e) {
+            throw new UncheckedIOException("Failed to delete storage detail " + id, e);
+        }
+    }
+
+    protected void saveDataList() {
+        saveDataListOrThrow();
+    }
+
+    private String indexContent() {
+        StringBuilder index = new StringBuilder();
+        NavigableSet<Long> ids = dataMap.keySet();
+        if (!unloadedIds.isEmpty()) {
+            ids = new TreeSet<>(ids);
+            ids.addAll(unloadedIds);
+        }
+        ids.forEach(id -> index.append(id).append('\n'));
+        return index.toString();
+    }
+
+    protected void saveDataListOrThrow() {
+        try {
+            writeUtf8Atomically(Path.of(filePath), indexContent());
+        } catch (IOException e) {
+            throw new UncheckedIOException("Failed to save storage index " + filePath, e);
         }
     }
 
@@ -282,8 +328,13 @@ public class LargeDataStorage<T> implements IWorkspaceLocalStorage<T> {
             } catch (AtomicMoveNotSupportedException e) {
                 Files.move(temporary, absoluteTarget, StandardCopyOption.REPLACE_EXISTING);
             }
-        } finally {
-            Files.deleteIfExists(temporary);
+        } catch (IOException | RuntimeException failure) {
+            try {
+                Files.deleteIfExists(temporary);
+            } catch (IOException | RuntimeException cleanupFailure) {
+                failure.addSuppressed(cleanupFailure);
+            }
+            throw failure;
         }
     }
 }
