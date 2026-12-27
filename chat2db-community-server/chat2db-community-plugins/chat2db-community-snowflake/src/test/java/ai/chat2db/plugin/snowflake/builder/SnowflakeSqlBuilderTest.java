@@ -190,6 +190,63 @@ class SnowflakeSqlBuilderTest {
         assertThrows(IllegalArgumentException.class, () -> builder.buildAlterTable(before, after));
     }
 
+    @Test
+    void deletingAnEditedColumnUsesItsOriginalIdentifierInAMixedAlter() {
+        Table before = tableWithColumn("VARCHAR");
+        Table after = tableWithColumn("VARCHAR");
+        TableColumn renamed = after.getColumnList().get(0);
+        renamed.setOldName("name");
+        renamed.setName("Name");
+        renamed.setEditStatus(EditStatusEnum.MODIFY.name());
+        TableColumn original = TableColumn.builder().name("old\"column").columnType("VARCHAR").build();
+        TableColumn kept = TableColumn.builder().name("keep").columnType("VARCHAR").build();
+        before.setColumnList(List.of(before.getColumnList().get(0), original, kept));
+
+        TableColumn deleted = TableColumn.builder().oldColumn(original).oldName(original.getName())
+                .name("keep").columnType("VARCHAR").editStatus(EditStatusEnum.DELETE.name()).build();
+        after.setColumnList(List.of(renamed, deleted, kept));
+
+        String expected = "ALTER TABLE \"users\"\n\tRENAME COLUMN \"name\" TO \"Name\";\n"
+                + "ALTER TABLE \"users\"\n\tDROP COLUMN \"old\"\"column\";";
+        assertEquals(expected, builder.buildAlterTable(before, after));
+        deleted.setOldColumn(null);
+        assertEquals(expected, builder.buildAlterTable(before, after));
+        deleted.setName("");
+        assertEquals(expected, builder.buildAlterTable(before, after));
+    }
+
+    @Test
+    void doesNotSubstituteDraftNameForAQuotedSpaceOrAnEmptyOriginal() {
+        Table before = tableWithColumn("INT");
+        Table after = tableWithColumn("INT");
+        TableColumn original = before.getColumnList().get(0);
+        original.setName(" ");
+        TableColumn deleted = after.getColumnList().get(0);
+        deleted.setOldColumn(original);
+        deleted.setName("keep");
+        deleted.setEditStatus(EditStatusEnum.DELETE.name());
+
+        assertEquals("ALTER TABLE \"users\"\n\tDROP COLUMN \" \";", builder.buildAlterTable(before, after));
+        original.setName("");
+        assertThrows(IllegalArgumentException.class, () -> builder.buildAlterTable(before, after));
+    }
+
+    @Test
+    void onlyAcceptsAWhitespaceRenameSourceBackedByMetadata() {
+        Table before = tableWithColumn("INT");
+        Table after = tableWithColumn("INT");
+        TableColumn edited = after.getColumnList().get(0);
+        edited.setName("new");
+        edited.setOldName(" ");
+        edited.setEditStatus(EditStatusEnum.MODIFY.name());
+        assertThrows(IllegalArgumentException.class, () -> builder.buildAlterTable(before, after));
+
+        TableColumn original = before.getColumnList().get(0);
+        original.setName(" ");
+        edited.setOldColumn(original);
+        assertEquals("ALTER TABLE \"users\"\n\tRENAME COLUMN \" \" TO \"new\";", builder.buildAlterTable(before, after));
+    }
+
     private Table tableWithColumn(String columnType) {
         TableColumn column = new TableColumn();
         column.setName("name");

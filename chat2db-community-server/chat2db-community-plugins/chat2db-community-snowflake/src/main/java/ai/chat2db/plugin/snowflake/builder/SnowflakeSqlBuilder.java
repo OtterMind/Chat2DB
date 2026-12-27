@@ -176,11 +176,9 @@ public class SnowflakeSqlBuilder extends DefaultSqlBuilder {
             statements.add(alter + SQL_AUTO_INCREMENT_EQUAL + newTable.getIncrementValue());
         }
         for (TableColumn tableColumn : newTable.getColumnList()) {
-            if (StringUtils.isNotBlank(tableColumn.getEditStatus()) && StringUtils.isNotBlank(tableColumn.getColumnType()) && StringUtils.isNotBlank(tableColumn.getName())) {
-                String action = SnowflakeColumnTypeEnum.buildAlterColumn(tableColumn);
-                if (StringUtils.isNotBlank(action)) {
-                    statements.add(alter + action);
-                }
+            String action = SnowflakeColumnTypeEnum.buildAlterColumn(tableColumn);
+            if (StringUtils.isNotBlank(action)) {
+                statements.add(alter + action);
             }
         }
         return statements.isEmpty() ? SQLConstants.EMPTY

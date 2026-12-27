@@ -130,15 +130,31 @@ public enum SnowflakeColumnTypeEnum implements IColumnBuilder {
     }
 
     public static String buildAlterColumn(TableColumn tableColumn) {
+        if (StringUtils.isBlank(tableColumn.getEditStatus())) {
+            return "";
+        }
+        TableColumn original = tableColumn.getOldColumn();
+        String oldName = original == null ? tableColumn.getOldName() : original.getName();
+        if (EditStatusEnum.DELETE.name().equals(tableColumn.getEditStatus())) {
+            // A discarded draft rename can match another column. Only use the current name
+            // when the caller supplied no original identifier. Quoted spaces are significant.
+            String target = original == null && oldName == null ? tableColumn.getName() : oldName;
+            if (StringUtils.isEmpty(target)) {
+                throw new IllegalArgumentException("Missing original Snowflake column name");
+            }
+            return SQL_DROP_COLUMN + SnowflakeIdentifierProcessor.INSTANCE.quoteIdentifierAlways(target);
+        }
+        if (StringUtils.isBlank(tableColumn.getName()) || StringUtils.isBlank(tableColumn.getColumnType())) {
+            return "";
+        }
         // A rename only uses identifiers. JDBC type names such as TIMESTAMP_NTZ need no formatting.
         if (EditStatusEnum.MODIFY.name().equals(tableColumn.getEditStatus())) {
-            String oldName = tableColumn.getOldName();
-            if (StringUtils.isBlank(oldName) && tableColumn.getOldColumn() != null) {
-                oldName = tableColumn.getOldColumn().getName();
-            }
             // Quoted Snowflake identifiers preserve case, including a case-only rename.
-            if (StringUtils.isNotBlank(oldName) && !oldName.equals(tableColumn.getName())) {
-                if (hasDefinitionChanges(tableColumn.getOldColumn(), tableColumn)) {
+            if (StringUtils.isEmpty(oldName) || (original == null && StringUtils.isBlank(oldName))) {
+                throw new IllegalArgumentException("Original column metadata is required for Snowflake column edits");
+            }
+            if (!oldName.equals(tableColumn.getName())) {
+                if (hasDefinitionChanges(original, tableColumn)) {
                     throw new IllegalArgumentException("Rename the Snowflake column separately from definition changes");
                 }
                 return StringUtils.join("RENAME COLUMN ",
@@ -147,9 +163,6 @@ public enum SnowflakeColumnTypeEnum implements IColumnBuilder {
             }
         }
         SnowflakeColumnTypeEnum type = requireByType(tableColumn.getColumnType());
-        if (EditStatusEnum.DELETE.name().equals(tableColumn.getEditStatus())) {
-            return StringUtils.join(SQL_DROP_COLUMN, SnowflakeIdentifierProcessor.INSTANCE.quoteIdentifierAlways(tableColumn.getName()));
-        }
         if (EditStatusEnum.ADD.name().equals(tableColumn.getEditStatus())) {
             return StringUtils.join("ADD COLUMN ", type.buildCreateColumnSql(tableColumn));
         }
