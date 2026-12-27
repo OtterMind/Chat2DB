@@ -730,6 +730,11 @@ public class DbTableServiceImpl implements IDbTableService {
             if (index == null || CollectionUtils.isEmpty(index.getColumnList())) {
                 continue;
             }
+            // A functional key part may reference hidden columns. Never expose it or a
+            // truncated composite definition to the editor when visibility is restricted.
+            if (index.getColumnList().stream().anyMatch(part -> part != null && part.getExpression() != null)) {
+                continue;
+            }
             List<TableIndexColumn> columns = index.getColumnList().stream()
                     .filter(Objects::nonNull)
                     .filter(column -> StringUtils.isNotBlank(column.getColumnName()))

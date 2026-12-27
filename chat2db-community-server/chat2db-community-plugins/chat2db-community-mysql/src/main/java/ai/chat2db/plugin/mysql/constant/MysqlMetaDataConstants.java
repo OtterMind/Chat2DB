@@ -57,6 +57,7 @@ public final class MysqlMetaDataConstants {
     public static final String FIELD_COLUMN_DEFAULT = "COLUMN_DEFAULT";
     public static final String FIELD_COLUMN_KEY = "COLUMN_KEY";
     public static final String FIELD_COLUMN_NAME = "Column_name";
+    public static final String FIELD_EXPRESSION = "Expression";
     public static final String FIELD_COLUMN_NAME_UPPER = "COLUMN_NAME";
     public static final String FIELD_COLUMN_TYPE = "COLUMN_TYPE";
     public static final String FIELD_CREATE_FUNCTION = "Create Function";

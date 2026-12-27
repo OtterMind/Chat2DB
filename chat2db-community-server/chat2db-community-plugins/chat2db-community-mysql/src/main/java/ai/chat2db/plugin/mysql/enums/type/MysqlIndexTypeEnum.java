@@ -1,5 +1,6 @@
 package ai.chat2db.plugin.mysql.enums.type;
 
+import ai.chat2db.plugin.mysql.MysqlIndexExpressionValidator;
 import ai.chat2db.plugin.mysql.MysqlSqlGuards;
 import ai.chat2db.plugin.mysql.identifier.MysqlIdentifierProcessor;
 import ai.chat2db.community.domain.api.enums.plugin.EditStatusEnum;
@@ -13,6 +14,7 @@ import org.apache.commons.lang3.StringUtils;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.StringJoiner;
 
 import static ai.chat2db.plugin.mysql.constant.MysqlSqlConstants.SQL_COMMENT_SPACE_SINGLE_QUOTE;
 import static ai.chat2db.plugin.mysql.constant.MysqlSqlConstants.SQL_DROP_PRIMARY_KEY;
@@ -112,23 +114,41 @@ public enum MysqlIndexTypeEnum {
     }
 
     private String buildIndexColumn(TableIndex tableIndex) {
-        StringBuilder script = new StringBuilder();
-        script.append("(");
-        for (TableIndexColumn column : tableIndex.getColumnList()) {
-            if(StringUtils.isNotBlank(column.getColumnName())) {
-                script.append(MysqlIdentifierProcessor.INSTANCE.quoteIdentifierAlways(column.getColumnName()));
-                if (column.getSubPart() != null && column.getSubPart() > 0) {
-                    script.append("(").append(column.getSubPart()).append(")");
-                }
-                if (!StringUtils.isBlank(column.getAscOrDesc()) && !PRIMARY_KEY.equals(this)) {
-                    script.append(" ").append(MysqlSqlGuards.requireAscOrDesc(column.getAscOrDesc()));
-                }
-                script.append(",");
-            }
+        if (tableIndex.getColumnList() == null || tableIndex.getColumnList().isEmpty()) {
+            throw new IllegalArgumentException("Missing MySQL index key parts");
         }
-        script.deleteCharAt(script.length() - 1);
-        script.append(")");
-        return script.toString();
+        StringJoiner parts = new StringJoiner(",", "(", ")");
+        boolean hasArray = false;
+        for (TableIndexColumn column : tableIndex.getColumnList()) {
+            String part;
+            boolean prefix = column.getSubPart() != null && column.getSubPart() > 0;
+            if (column.getExpression() != null) {
+                if ((this != NORMAL && this != UNIQUE) || column.getColumnName() != null || prefix) {
+                    throw new IllegalArgumentException("Invalid functional index key part");
+                }
+                String expression = MysqlIndexExpressionValidator.validate(column.getExpression());
+                if (MysqlIndexExpressionValidator.isMultiValued(expression)) {
+                    if (hasArray || StringUtils.isNotBlank(column.getAscOrDesc())) {
+                        throw new IllegalArgumentException("Only one unordered array key part is allowed per index");
+                    }
+                    hasArray = true;
+                }
+                part = "(" + expression + ")";
+            } else {
+                if (StringUtils.isBlank(column.getColumnName())) {
+                    throw new IllegalArgumentException("Missing MySQL index column name");
+                }
+                part = MysqlIdentifierProcessor.INSTANCE.quoteIdentifierAlways(column.getColumnName());
+                if (prefix) {
+                    part += "(" + column.getSubPart() + ")";
+                }
+            }
+            if (StringUtils.isNotBlank(column.getAscOrDesc()) && this != PRIMARY_KEY) {
+                part += " " + MysqlSqlGuards.requireAscOrDesc(column.getAscOrDesc());
+            }
+            parts.add(part);
+        }
+        return parts.toString();
     }
 
     private String buildIndexName(TableIndex tableIndex) {

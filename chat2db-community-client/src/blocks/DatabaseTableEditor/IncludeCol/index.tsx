@@ -1,30 +1,28 @@
-/**
- * This component is only responsible for getting the table name selected by the user.
- *  */
 import {
   useMemo,
   useState,
   useRef,
   useContext,
-  useEffect,
   forwardRef,
   ForwardedRef,
   useImperativeHandle,
 } from 'react';
 import classnames from 'classnames';
-import { Table, Form, Select, Button } from 'antd';
+import { Table, Input, Select, Button } from 'antd';
+import { staticMessage } from '@chat2db/ui';
 import { v4 as uuidv4 } from 'uuid';
 import { Context } from '../index';
 import { IColumnItemNew, IIndexIncludeColumnItem } from '@/typings';
 import { DatabaseCapability } from '@/constants';
 import { isDatabaseCapabilitySupported } from '@/utils/databaseJudgments';
 import i18n from '@/i18n';
-import lodash from 'lodash';
+import { getIndexPartError, getIndexParts, isArrayExpression, selectIndexColumn } from '../IndexList/indexParts';
 import Iconfont from '@/components/Iconfont';
 import { useStyles } from '../ColumnList/style';
 
 interface IProps {
   includedColumnList: IIndexIncludeColumnItem[];
+  allowExpressions: boolean;
 }
 
 const createInitialData = () => {
@@ -50,49 +48,38 @@ const createInitialData = () => {
 };
 
 export interface IIncludeColRef {
-  getIncludeColInfo: () => IIndexIncludeColumnItem[];
+  getIncludeColInfo: () => IIndexIncludeColumnItem[] | null;
 }
 
 const IncludeCol = forwardRef((props: IProps, ref: ForwardedRef<IIncludeColRef>) => {
-  const { includedColumnList } = props;
+  const { includedColumnList, allowExpressions } = props;
   const { styles } = useStyles();
   const {
     columnListRef,
+    databaseSupportField: { supportMultiValuedIndexes },
     databaseBaseInfo: { databaseType },
   } = useContext(Context);
-  const [dataSource, setDataSource] = useState<IIndexIncludeColumnItem[]>([createInitialData()]);
-  const [form] = Form.useForm();
+  const [dataSource, setDataSource] = useState<IIndexIncludeColumnItem[]>(() =>
+    includedColumnList.length ? includedColumnList.map((part) => ({ ...part, key: uuidv4() })) : [createInitialData()],
+  );
   const [editingKey, setEditingKey] = useState<string | null>(null);
   const isEditing = (record: IIndexIncludeColumnItem) => record.key === editingKey;
   const tableRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (includedColumnList.length) {
-      setDataSource(
-        includedColumnList.map((t) => {
-          return {
-            ...t,
-            key: uuidv4(),
-          };
-        }),
-      );
-    }
-  }, [includedColumnList]);
 
   const columnList: IColumnItemNew[] = useMemo(() => {
     const columnListInfo = columnListRef.current?.getColumnListInfo()?.filter((i) => i.name !== null);
     return columnListInfo || [];
   }, []);
 
-  const edit = (record: any) => {
-    form.setFieldsValue({ ...record });
-    setEditingKey(record.key || null);
+  const updatePart = (record: IIndexIncludeColumnItem, changes: Partial<IIndexIncludeColumnItem>) => {
+    setEditingKey(record.key!);
+    setDataSource((rows) => rows.map((row) => (row.key === record.key ? { ...row, ...changes } : row)));
   };
 
   const addData = () => {
     const newData = createInitialData();
     setDataSource([...dataSource, newData]);
-    edit(newData);
+    setEditingKey(newData.key);
     setTimeout(() => {
       tableRef.current?.scrollTo({
         top: 999999999,
@@ -115,38 +102,54 @@ const IncludeCol = forwardRef((props: IProps, ref: ForwardedRef<IIncludeColRef>)
       },
     },
     {
-      title: i18n('editTable.label.columnName'),
+      title: allowExpressions ? i18n('editTable.label.value') : i18n('editTable.label.columnName'),
       dataIndex: 'columnName',
-      // width: '45%',
       render: (text: string, record: IIndexIncludeColumnItem) => {
-        const editable = isEditing(record);
-        return editable ? (
-          <Form.Item name="columnName" style={{ margin: 0 }}>
-            <Select options={columnList.map((i) => ({ label: i.name, value: i.name }))} />
-          </Form.Item>
+        if (!isEditing(record)) {
+          return (
+            <div className={styles.editableCell} onClick={() => setEditingKey(record.key!)}>
+              {record.expression ?? text}
+            </div>
+          );
+        }
+        return record.expression != null ? (
+          <Input
+            value={record.expression}
+            disabled={!allowExpressions}
+            placeholder={supportMultiValuedIndexes ? 'CAST(tags AS UNSIGNED ARRAY)' : 'LOWER(email)'}
+            onChange={({ target: { value } }) =>
+              updatePart(record, { expression: value, ascOrDesc: isArrayExpression(value) ? null : record.ascOrDesc })
+            }
+          />
         ) : (
-          <div className={styles.editableCell} onClick={() => edit(record)}>
-            {text}
-          </div>
+          <Select
+            style={{ width: '100%' }}
+            value={record.columnName}
+            options={columnList.map((i) => ({ label: i.name, value: i.name }))}
+            onChange={(columnName) => updatePart(record, selectIndexColumn(record, columnName))}
+          />
         );
       },
     },
     {
       title: i18n('editTable.label.order'),
       dataIndex: 'ascOrDesc',
+      width: '110px',
       render: (text: string, record: IIndexIncludeColumnItem) => {
-        const editable = isEditing(record);
-        return editable ? (
-          <Form.Item name="ascOrDesc" style={{ margin: 0 }}>
-            <Select
-              options={[
-                { label: 'ASC', value: 'ASC' },
-                { label: 'DESC', value: 'DESC' },
-              ]}
-            />
-          </Form.Item>
+        if (isArrayExpression(record.expression)) return null;
+        return isEditing(record) ? (
+          <Select
+            style={{ width: '100%' }}
+            value={text}
+            allowClear
+            options={[
+              { label: 'ASC', value: 'ASC' },
+              { label: 'DESC', value: 'DESC' },
+            ]}
+            onChange={(ascOrDesc) => updatePart(record, { ascOrDesc: ascOrDesc ?? null })}
+          />
         ) : (
-          <div className={styles.editableCell} onClick={() => edit(record)}>
+          <div className={styles.editableCell} onClick={() => setEditingKey(record.key!)}>
             {text}
           </div>
         );
@@ -169,25 +172,32 @@ const IncludeCol = forwardRef((props: IProps, ref: ForwardedRef<IIncludeColRef>)
         );
       },
     },
-
-    // {
-    //   title: i18n('editTable.label.prefixLength'),
-    //   dataIndex: 'prefixLength',
-    //   width: '45%',
-    //   render: (text: string, record: IIndexIncludeColumnItem) => {
-    //     const editable = isEditing(record);
-    //     return editable ? (
-    //       <Form.Item name="prefixLength" style={{ margin: 0 }}>
-    //         <InputNumber style={{ width: '100%' }} />
-    //       </Form.Item>
-    //     ) : (
-    //       <div className={styles.editableCell} onClick={() => edit(record)}>
-    //         {text}
-    //       </div>
-    //     );
-    //   },
-    // },
   ];
+  if (allowExpressions) {
+    columns.splice(1, 0, {
+      title: i18n('editTable.label.indexType'),
+      dataIndex: 'expression',
+      width: '130px',
+      render: (text: string, record: IIndexIncludeColumnItem) => (
+        <Select
+          style={{ width: '100%' }}
+          value={text != null ? 'expression' : 'column'}
+          options={[
+            { label: i18n('editTable.label.columnName'), value: 'column' },
+            { label: i18n('editTable.label.expression'), value: 'expression' },
+          ]}
+          onChange={(type) =>
+            updatePart(record, {
+              columnName: null,
+              expression: type === 'expression' ? '' : null,
+              subPart: null,
+              ascOrDesc: null,
+            })
+          }
+        />
+      ),
+    });
+  }
   // sqlLite Add sorting rules
   if (isDatabaseCapabilitySupported(databaseType, DatabaseCapability.TABLE_EDITOR_INCLUDE_COLLATION)) {
     columns.splice(2, 0, {
@@ -196,17 +206,18 @@ const IncludeCol = forwardRef((props: IProps, ref: ForwardedRef<IIncludeColRef>)
       render: (text: string, record: IIndexIncludeColumnItem) => {
         const editable = isEditing(record);
         return editable ? (
-          <Form.Item name="collation" style={{ margin: 0 }}>
-            <Select
-              options={[
-                { label: 'BINARY', value: 'BINARY' },
-                { label: 'NOCASE', value: 'NOCASE' },
-                { label: 'RTRIM', value: 'RTRIM' },
-              ]}
-            />
-          </Form.Item>
+          <Select
+            style={{ width: '100%' }}
+            value={text}
+            options={[
+              { label: 'BINARY', value: 'BINARY' },
+              { label: 'NOCASE', value: 'NOCASE' },
+              { label: 'RTRIM', value: 'RTRIM' },
+            ]}
+            onChange={(collation) => updatePart(record, { collation })}
+          />
         ) : (
-          <div className={styles.editableCell} onClick={() => edit(record)}>
+          <div className={styles.editableCell} onClick={() => setEditingKey(record.key!)}>
             {text}
           </div>
         );
@@ -214,28 +225,13 @@ const IncludeCol = forwardRef((props: IProps, ref: ForwardedRef<IIncludeColRef>)
     });
   }
 
-  const handleFieldsChange = (field: any) => {
-    const { value } = field[0];
-    const { name: nameList } = field[0];
-    const name = nameList[0];
-    const newData = dataSource.map((item) => {
-      if (item.key === editingKey) {
-        return {
-          ...item,
-          [name]: value,
-        };
-      }
-      return item;
-    });
-    setDataSource(newData);
-  };
-
-  const getIncludeColInfo = (): IIndexIncludeColumnItem[] => {
-    return dataSource
-      .map((t) => {
-        return lodash.omit(t, 'key');
-      })
-      .filter((t) => t.columnName);
+  const getIncludeColInfo = () => {
+    const error = getIndexPartError(dataSource, allowExpressions, supportMultiValuedIndexes);
+    if (error) {
+      staticMessage.error(i18n(error));
+      return null;
+    }
+    return getIndexParts(dataSource);
   };
 
   useImperativeHandle(ref, () => ({
@@ -248,7 +244,7 @@ const IncludeCol = forwardRef((props: IProps, ref: ForwardedRef<IIncludeColRef>)
         <Button onClick={addData}>{i18n('editTable.button.add')}</Button>
         {/* <Button onClick={deleteData}>{i18n('editTable.button.delete')}</Button> */}
       </div>
-      <Form className={styles.formBox} form={form} onFieldsChange={handleFieldsChange}>
+      <div className={styles.formBox}>
         <Table
           ref={tableRef as any}
           style={{
@@ -262,7 +258,7 @@ const IncludeCol = forwardRef((props: IProps, ref: ForwardedRef<IIncludeColRef>)
           dataSource={dataSource}
           scroll={{ x: '100%', y: 500 }}
         />
-      </Form>
+      </div>
     </div>
   );
 });

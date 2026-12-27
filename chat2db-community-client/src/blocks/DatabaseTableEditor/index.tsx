@@ -8,13 +8,14 @@ import BaseInfo, { IBaseInfoRef } from './BaseInfo';
 import sqlService, { IModifyTableSqlParams } from '@/service/sql';
 import ExecuteSQL from '@/components/ExecuteSQL';
 import { IEditTableInfo, IWorkspaceTab, IColumnTypes, IDatabaseBaseInfo } from '@/typings';
-import { WorkspaceTabType } from '@/constants';
+import { DatabaseTypeCode, WorkspaceTabType } from '@/constants';
 import LoadingContent from '@/components/Loading/LoadingContent';
 import { useStyles } from './style';
 import { staticMessage } from '@chat2db/ui';
 import AIEntryButton from '@/components/AIEntryButton';
 import { useAIStore } from '@/store/ai';
 import { useWorkspaceStore } from '@/store/workspace';
+import { isUnnamedExpressionIndex } from './IndexList/indexParts';
 
 interface IProps {
   databaseBaseInfo: IDatabaseBaseInfo;
@@ -44,6 +45,8 @@ interface IColumnTypesOption extends IColumnTypes {
   value: string | number | null;
 }
 export interface IDatabaseSupportField {
+  supportFunctionalIndexes?: boolean;
+  supportMultiValuedIndexes?: boolean;
   columnTypes: IColumnTypesOption[];
   charsets: IOption[];
   collations: IOption[];
@@ -177,7 +180,10 @@ export default memo((props: IProps) => {
             };
           }) || [];
 
+        const isMysql = databaseBaseInfo.databaseType === DatabaseTypeCode.MYSQL;
         setDatabaseSupportField({
+          supportFunctionalIndexes: isMysql && res?.supportFunctionalIndexes === true,
+          supportMultiValuedIndexes: isMysql && res?.supportMultiValuedIndexes === true,
           columnTypes,
           charsets,
           collations,
@@ -215,11 +221,17 @@ export default memo((props: IProps) => {
 
   function submit() {
     if (baseInfoRef.current && columnListRef.current && indexListRef.current) {
+      const indexList = indexListRef.current.getIndexListInfo();
+      if (indexList.some(isUnnamedExpressionIndex)) {
+        setCurrentTab('index');
+        staticMessage.error(i18n('editTable.error.indexNameRequired'));
+        return;
+      }
       const newTable = {
         ...oldTableDetails,
         ...baseInfoRef.current.getBaseInfo(),
         columnList: columnListRef.current.getColumnListInfo()!,
-        indexList: indexListRef.current.getIndexListInfo()!,
+        indexList,
       };
 
       const params: IModifyTableSqlParams = {

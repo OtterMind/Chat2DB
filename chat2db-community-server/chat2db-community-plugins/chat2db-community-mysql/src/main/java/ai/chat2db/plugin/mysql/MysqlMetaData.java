@@ -336,6 +336,7 @@ public class MysqlMetaData extends DefaultMetaService implements IDbMetaData {
                     index.setSchemaName(schemaName);
                     index.setTableName(tableName);
                     index.setName(keyName);
+                    index.setOldName(keyName);
                     index.setUnique(!resultSet.getBoolean(FIELD_NON_UNIQUE));
                     index.setType(resultSet.getString(FIELD_INDEX_TYPE));
                     index.setMethod(resultSet.getString(FIELD_INDEX_TYPE));
@@ -381,6 +382,18 @@ public class MysqlMetaData extends DefaultMetaService implements IDbMetaData {
         tableIndexColumn.setCardinality(resultSet.getLong(FIELD_CARDINALITY));
         tableIndexColumn.setSubPart(resultSet.getLong(FIELD_SUB_PART));
         String collation = resultSet.getString(FIELD_COLLATION);
+        if (tableIndexColumn.getColumnName() == null) {
+            String expression = resultSet.getString(FIELD_EXPRESSION);
+            if (expression != null) {
+                // SHOW INDEX escapes the stored expression once, including quotes in identifiers.
+                String decoded = expression.replace("\\'", "'").replace("\\\\", "\\");
+                tableIndexColumn.setExpression(MysqlIndexExpressionValidator.unwrap(decoded));
+                if (MysqlIndexExpressionValidator.isMultiValued(tableIndexColumn.getExpression())) {
+                    // MySQL reports A even though an explicit direction is not legal here.
+                    return tableIndexColumn;
+                }
+            }
+        }
         if (INDEX_COLLATION_ASC.equalsIgnoreCase(collation)) {
             tableIndexColumn.setAscOrDesc(INDEX_ASC);
         } else if (INDEX_COLLATION_DESC.equalsIgnoreCase(collation)) {
@@ -455,7 +468,10 @@ public class MysqlMetaData extends DefaultMetaService implements IDbMetaData {
 
     @Override
     public TableMeta getTableMeta(String databaseName, String schemaName, String tableName) {
+        String version = MysqlVersionSupport.currentMysqlVersion();
         return TableMeta.builder()
+                .supportFunctionalIndexes(MysqlVersionSupport.supportsFunctionalIndexes(version))
+                .supportMultiValuedIndexes(MysqlVersionSupport.supportsMultiValuedIndexes(version))
                 .columnTypes(MysqlColumnTypeEnum.getTypes())
                 .charsets(getCharsets())
                 .collations(getCollations())

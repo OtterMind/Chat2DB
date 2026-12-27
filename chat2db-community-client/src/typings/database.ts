@@ -214,6 +214,8 @@ export interface IResultConfig {
 
 /** List of column field types and character sets supported by different databases and arrangement rules */
 export interface IDatabaseSupportField {
+  supportFunctionalIndexes?: boolean;
+  supportMultiValuedIndexes?: boolean;
   columnTypes: IColumnTypes[];
   charsets: ICharset[];
   collations: ICollation[];
