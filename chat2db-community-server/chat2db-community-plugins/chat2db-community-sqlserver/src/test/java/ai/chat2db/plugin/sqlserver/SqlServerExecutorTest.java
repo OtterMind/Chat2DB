@@ -178,7 +178,8 @@ class SqlServerExecutorTest {
             putContext(connection);
             Chat2DBContext.getConnectInfo().setDbVersion("10.0");
             String paged = new SqlServerSqlBuilder().buildPageLimit(PageLimitRequest.builder()
-                    .sql("SELECT 17 AS ID").pageNo(1).pageSize(10).offset(0).build());
+                    .sql("SELECT 17 AS [ID)] /* outer /* inner */ ) */")
+                    .pageNo(1).pageSize(10).offset(0).build());
             List<ExecuteResponse> results = new TestSqlServerExecutor().executeAll(
                     "SELECT 11 AS CAHT2DB_AUTO_ROW_ID;\nGO\n" + paged, connection);
             assertEquals(2, results.size());

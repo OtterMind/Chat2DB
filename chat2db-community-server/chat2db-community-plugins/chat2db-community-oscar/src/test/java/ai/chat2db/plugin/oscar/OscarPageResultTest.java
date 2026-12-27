@@ -79,6 +79,24 @@ class OscarPageResultTest {
     }
 
     @Test
+    void exportKeepsUserColumnWhenUnionBranchesOnlyMatchPartsOfAWrapper() {
+        String sql = "SELECT * FROM (SELECT TMP_PAGE.*, ROWNUM CHAT2DB_AUTO_ROW_ID FROM ("
+                + "SELECT ID FROM SAMPLE_ROWS WHERE 1=0) TMP_PAGE) UNION ALL "
+                + "SELECT * FROM (SELECT TMP_PAGE.* FROM (SELECT ID, 999 AS CHAT2DB_AUTO_ROW_ID "
+                + "FROM SAMPLE_ROWS WHERE ID = 22) TMP_PAGE WHERE ROWNUM <= 2 ) WHERE CHAT2DB_AUTO_ROW_ID > 1";
+        assertExport(sql, List.of("ID", "CHAT2DB_AUTO_ROW_ID"), List.of("22", "999"));
+    }
+
+    @Test
+    void exportOmitsTheHelperWhenTheUnionIsInsideThePage() {
+        String sql = "SELECT * FROM (SELECT TMP_PAGE.*, ROWNUM CHAT2DB_AUTO_ROW_ID FROM ("
+                + "SELECT ID, ')' AS LABEL FROM SAMPLE_ROWS WHERE ID = 11 UNION ALL "
+                + "SELECT ID, UPPER('a''b') FROM SAMPLE_ROWS WHERE ID = 22 /* ) */ ORDER BY ID\n"
+                + ") TMP_PAGE WHERE ROWNUM <= 2 ) WHERE CHAT2DB_AUTO_ROW_ID > 1";
+        assertExport(sql, List.of("ID", "LABEL"), List.of("22", "A'B"));
+    }
+
+    @Test
     void firstPageAndRawExportKeepBothUserAliases() {
         String sql = "SELECT ID AS CHAT2DB_AUTO_ROW_ID, LABEL AS CAHT2DB_AUTO_ROW_ID FROM SAMPLE_ROWS WHERE ID = 11";
         ExecuteResponse result = executor.execute(page(sql, 1)).get(0);

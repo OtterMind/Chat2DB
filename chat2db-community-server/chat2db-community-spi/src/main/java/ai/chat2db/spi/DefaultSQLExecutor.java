@@ -64,8 +64,7 @@ public class DefaultSQLExecutor implements ICommandExecutor {
 
     private static final int STREAMING_ROW_BATCH_SIZE = 200;
 
-    // Current-page exports replay the executed SQL without the original page request. Check both
-    // ends of the generated wrapper, without parsing the user's (potentially large) inner query.
+    // Current-page exports replay the executed SQL without the original page request.
     private static final Pattern PAGE_ROW_ID = Pattern.compile(
             "^\\s*+SELECT \\* FROM \\(\\s*+SELECT TMP_PAGE\\.\\*,\\s*+"
                     + "(?:(?<rownum>ROWNUM)|(?<db2>ROWNUMBER\\(\\) OVER\\(\\) AS)"
@@ -522,11 +521,65 @@ public class DefaultSQLExecutor implements ICommandExecutor {
             bounds = projection.group("db2") == null ? SQL_SERVER_WINDOW_BOUNDS : DB2_WINDOW_BOUNDS;
         }
         Matcher filter = bounds.matcher(sql).region(innerEnd + 1, sql.length());
-        if (!filter.matches() || !filter.group(1).equalsIgnoreCase(lastName)) {
+        if (!filter.matches() || !filter.group(1).equalsIgnoreCase(lastName)
+                || !isSinglePageSource(sql, projection.end(), innerEnd, bounds)) {
             return -1;
         }
         headerList.remove(count - 1);
         return count;
+    }
+
+    // A UNION can match the projection on one branch and the bounds on another.
+    // The FROM subquery must stay open until the closing parenthesis before the bounds.
+    private static boolean isSinglePageSource(String sql, int start, int end, Pattern bounds) {
+        int depth = 0;
+        int comments = 0;
+        char quote = 0;
+        for (int i = start; i < end; i++) {
+            char c = sql.charAt(i);
+            char next = sql.charAt(i + 1);
+            if (comments > 0) {
+                if (c == '*' && next == '/') {
+                    comments--;
+                    i++;
+                } else if (bounds == SQL_SERVER_WINDOW_BOUNDS && c == '/' && next == '*') {
+                    comments++;
+                    i++;
+                }
+            } else if (quote != 0) {
+                if (c == quote) {
+                    if (next == quote) {
+                        i++; // Escaped quote or closing bracket.
+                    } else {
+                        quote = 0;
+                    }
+                }
+            } else if (bounds == PAGE_ROW_ID_BOUNDS && (c == 'q' || c == 'Q') && next == '\'' && i + 2 < end) {
+                // Oracle alternative quoting allows apostrophes inside the literal.
+                char open = sql.charAt(i + 2);
+                int pair = "[{(<".indexOf(open);
+                char close = pair < 0 ? open : "]})>".charAt(pair);
+                i = sql.indexOf(close + "'", i + 3);
+                if (i < 0 || i >= end) {
+                    return false;
+                }
+                i++;
+            } else if (c == '\'' || c == '"' || (bounds == SQL_SERVER_WINDOW_BOUNDS && c == '[')) {
+                quote = c == '[' ? ']' : c;
+            } else if (c == '-' && next == '-') {
+                while (i < end && sql.charAt(i) != '\n' && sql.charAt(i) != '\r') {
+                    i++;
+                }
+            } else if (c == '/' && next == '*') {
+                comments++;
+                i++;
+            } else if (c == '(') {
+                depth++;
+            } else if (c == ')' && --depth < 0) {
+                return false;
+            }
+        }
+        return depth == 0 && quote == 0 && comments == 0;
     }
 
 
