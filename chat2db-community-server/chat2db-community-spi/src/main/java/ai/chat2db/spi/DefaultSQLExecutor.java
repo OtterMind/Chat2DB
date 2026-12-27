@@ -54,6 +54,8 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 
@@ -61,6 +63,17 @@ import java.util.stream.Collectors;
 public class DefaultSQLExecutor implements ICommandExecutor {
 
     private static final int STREAMING_ROW_BATCH_SIZE = 200;
+
+    // Current-page exports replay the executed SQL without the original page request. Check both
+    // ends of the generated wrapper, without parsing the user's (potentially large) inner query.
+    private static final Pattern PAGE_ROW_ID = Pattern.compile(
+            "\\s*SELECT \\* FROM \\(\\s*SELECT TMP_PAGE\\.\\*,\\s*"
+                    + "(?:(?<rownum>ROWNUM)|ROW_?NUMBER\\(\\) OVER\\((?:ORDER BY \\(SELECT NULL\\))?\\) AS) "
+                    + "(?<alias>CHAT2DB_AUTO_ROW_ID|CAHT2DB_AUTO_ROW_ID) FROM \\(", Pattern.CASE_INSENSITIVE);
+    private static final Pattern PAGE_ROW_ID_BOUNDS = Pattern.compile(
+            " TMP_PAGE WHERE ROWNUM <= -?\\d+ \\) WHERE (\\w+) > \\d+\\s*+;?\\s*", Pattern.CASE_INSENSITIVE);
+    private static final Pattern PAGE_ROW_ID_WINDOW = Pattern.compile(
+            " (?:AS )?TMP_PAGE\\) TMP_PAGE WHERE (\\w+) BETWEEN -?\\d+ AND -?\\d+\\s*+;?\\s*", Pattern.CASE_INSENSITIVE);
 
     private static final Executor DIRECT_ABORT_EXECUTOR = Runnable::run;
 
@@ -215,7 +228,7 @@ public class DefaultSQLExecutor implements ICommandExecutor {
                     if (query) {
                         resultCount++;
                         if (resultSetId == null || resultCount == resultSetId) {
-                            writeExportResultSet(preparedStatement, headerConsumer, rowConsumer, valueFunction,
+                            writeExportResultSet(preparedStatement, sql, headerConsumer, rowConsumer, valueFunction,
                                     limitSize, cancellationChecker, maxRows);
                             return;
                         }
@@ -234,7 +247,7 @@ public class DefaultSQLExecutor implements ICommandExecutor {
         }
     }
 
-    private void writeExportResultSet(Statement stmt, Consumer<List<Header>> headerConsumer,
+    private void writeExportResultSet(Statement stmt, String sql, Consumer<List<Header>> headerConsumer,
                                       Consumer<List<String>> rowConsumer,
                                       Function<JDBCDataValue, String> valueFunction,
                                       boolean limitSize,
@@ -250,7 +263,7 @@ public class DefaultSQLExecutor implements ICommandExecutor {
             int col = resultSetMetaData.getColumnCount();
             List<Header> headerList = generateHeaderList(resultSetMetaData);
 
-            int chat2dbAutoRowIdIndex = getChat2dbAutoRowIdIndex(headerList);
+            int chat2dbAutoRowIdIndex = getChat2dbAutoRowIdIndex(headerList, sql);
 
             headerConsumer.accept(headerList);
 
@@ -336,7 +349,7 @@ public class DefaultSQLExecutor implements ICommandExecutor {
                 executeResult.setDescription(I18nUtils.getMessage("sqlResult.success"));
                 if (query) {
                     long fetchStartedNanos = System.nanoTime();
-                    executeResult = generateQueryExecuteResponse(stmt, limitRowSize, offset, count);
+                    executeResult = generateQueryExecuteResponse(stmt, limitRowSize, offset, count, sql);
                     fetchDurationNanos = ExecutionTiming.elapsedNanos(fetchStartedNanos);
                 } else {
                     executeResult.setUpdateCount(stmt.getUpdateCount());
@@ -381,6 +394,11 @@ public class DefaultSQLExecutor implements ICommandExecutor {
 
     protected ExecuteResponse generateQueryExecuteResponse(Statement stmt, boolean limitRowSize, Integer offset,
                                                      Integer count) throws SQLException {
+        return generateQueryExecuteResponse(stmt, limitRowSize, offset, count, null);
+    }
+
+    protected ExecuteResponse generateQueryExecuteResponse(Statement stmt, boolean limitRowSize, Integer offset,
+                                                           Integer count, String sql) throws SQLException {
         ExecuteResponse executeResult = ExecuteResponse.builder().success(Boolean.TRUE).build();
         executeResult.setDescription(I18nUtils.getMessage("sqlResult.success"));
         boolean cursorAnnounced = false;
@@ -390,9 +408,7 @@ public class DefaultSQLExecutor implements ICommandExecutor {
             ResultSetMetaData resultSetMetaData = rs.getMetaData();
             int col = resultSetMetaData.getColumnCount();
             List<Header> headerList = generateHeaderList(resultSetMetaData);
-
-
-            int chat2dbAutoRowIdIndex = getChat2dbAutoRowIdIndex(headerList);
+            int chat2dbAutoRowIdIndex = getChat2dbAutoRowIdIndex(headerList, sql);
             List<List<ResultCell>> dataList = generateDataList(rs, col, chat2dbAutoRowIdIndex, limitRowSize,
                     offset, count);
             cursorAnnounced = announceCursor(stmt, dataList);
@@ -484,16 +500,26 @@ public class DefaultSQLExecutor implements ICommandExecutor {
     }
 
 
-    private int getChat2dbAutoRowIdIndex(List<Header> headerList) {
-
-        for (int i = 0; i < headerList.size(); i++) {
-            Header header = headerList.get(i);
-            if ("CAHT2DB_AUTO_ROW_ID".equals(header.getName())) {
-                headerList.remove(i);
-                return i + 1;
-            }
+    private int getChat2dbAutoRowIdIndex(List<Header> headerList, String sql) {
+        int count = headerList.size();
+        if (count < 2 || sql == null) {
+            return -1;
         }
-        return -1;
+        // Oscar spells the helper CHAT2DB and older builders CAHT2DB. Either can also be a user alias.
+        String lastName = headerList.get(count - 1).getName();
+        Matcher projection = PAGE_ROW_ID.matcher(sql);
+        if (!projection.lookingAt() || !projection.group("alias").equalsIgnoreCase(lastName)) {
+            return -1;
+        }
+        // Both wrappers close the user's query and the outer projection before the final filter.
+        int innerEnd = sql.lastIndexOf(')', sql.lastIndexOf(')') - 1);
+        Pattern bounds = projection.group("rownum") == null ? PAGE_ROW_ID_WINDOW : PAGE_ROW_ID_BOUNDS;
+        Matcher filter = bounds.matcher(sql).region(innerEnd + 1, sql.length());
+        if (!filter.matches() || !filter.group(1).equalsIgnoreCase(lastName)) {
+            return -1;
+        }
+        headerList.remove(count - 1);
+        return count;
     }
 
 
@@ -1191,7 +1217,7 @@ public class DefaultSQLExecutor implements ICommandExecutor {
                     resultCount++;
                     if (Objects.isNull(resultSetId) || resultCount == resultSetId) {
                         long fetchStartedNanos = System.nanoTime();
-                        executeResult = generateQueryExecuteResponse(stmt, limitRowSize, offset, count);
+                        executeResult = generateQueryExecuteResponse(stmt, limitRowSize, offset, count, sql);
                         fetchDurationNanos = ExecutionTiming.elapsedNanos(fetchStartedNanos);
                         executeResult.setResultSetId(resultCount);
                     }
@@ -1363,7 +1389,7 @@ public class DefaultSQLExecutor implements ICommandExecutor {
             ResultSetMetaData resultSetMetaData = rs.getMetaData();
             int col = resultSetMetaData.getColumnCount();
             List<Header> headerList = generateHeaderList(resultSetMetaData);
-            int chat2dbAutoRowIdIndex = getChat2dbAutoRowIdIndex(headerList);
+            int chat2dbAutoRowIdIndex = getChat2dbAutoRowIdIndex(headerList, sql);
             fetchDurationNanos = ExecutionTiming.addNanos(
                     fetchDurationNanos, ExecutionTiming.elapsedNanos(metadataStartedNanos));
             executeResult.setHeaderList(headerList);
