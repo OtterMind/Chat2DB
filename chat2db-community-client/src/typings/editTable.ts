@@ -51,7 +51,9 @@ export interface IIndexIncludeColumnItem {
   ascOrDesc: string | null; // Ascending or descending order
   cardinality: number | null; // Cardinality
   collation: string | null; // Sorting rules
-  columnName: string | null; // List
+  columnName: string | null;
+  expression?: string | null;
+  subPart?: number | null;
   comment: string | null; // Comment
   databaseName: string | null; // Database name
   filterCondition: string | null; // filter conditions

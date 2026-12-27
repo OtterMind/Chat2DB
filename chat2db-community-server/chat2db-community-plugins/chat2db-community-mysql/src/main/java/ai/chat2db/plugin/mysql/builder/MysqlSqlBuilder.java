@@ -318,13 +318,13 @@ public class MysqlSqlBuilder extends DefaultSqlBuilder {
         }
         return tableIndex.getColumnList().stream()
                 .map(column -> new IndexColumnDefinition(
-                        column.getColumnName(),
+                        column.getColumnName(), column.getExpression(),
                         StringUtils.trimToEmpty(column.getAscOrDesc()).toUpperCase(Locale.ROOT),
                         column.getSubPart()))
                 .collect(Collectors.toList());
     }
 
-    private record IndexColumnDefinition(String columnName, String ascOrDesc, Long subPart) {
+    private record IndexColumnDefinition(String columnName, String expression, String ascOrDesc, Long subPart) {
     }
 
     private String findPrevious(TableColumn tableColumn, Table newTable) {

@@ -11,6 +11,8 @@ public class TableMeta {
     private List<Charset> charsets;
     private List<Collation> collations;
     private List<IndexType> indexTypes;
+    private boolean supportFunctionalIndexes;
+    private boolean supportMultiValuedIndexes;
     private List<DefaultValue> defaultValues;
     private List<EngineType> engineTypes;
 }

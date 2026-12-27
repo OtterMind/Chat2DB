@@ -28,6 +28,8 @@ public class IndexColumnResponse {
 
     private String columnName;
 
+    private String expression;
+
 
     private Short ordinalPosition;
 

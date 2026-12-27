@@ -44,6 +44,10 @@ public class TableIndexColumn implements Serializable {
     @JsonAlias({"COLUMN_NAME"})
     private String columnName;
 
+    /** SQL for a functional key part, without the outer key-part parentheses. */
+    @JsonAlias({"EXPRESSION"})
+    private String expression;
+
 
 
 

@@ -17,6 +17,7 @@ import { CSS } from '@dnd-kit/utilities';
 import { Table, Input, Form, Select, Modal } from 'antd';
 import { v4 as uuidv4 } from 'uuid';
 import IncludeCol, { IIncludeColRef } from '../IncludeCol';
+import { supportsExpressions, updateIndex } from './indexParts';
 import { IIndexItem, IIndexIncludeColumnItem } from '@/typings';
 import {
   DatabaseCapability,
@@ -121,6 +122,7 @@ const IndexList = forwardRef((props: IProps, ref: ForwardedRef<IIndexListRef>) =
   const isEditing = (record: IIndexItem) => record.key === editingData?.key;
 
   const edit = (record: IIndexItem) => {
+    form.resetFields();
     form.setFieldsValue({ ...record });
     if (record.key !== editingData?.key) {
       setEditingData(record || null);
@@ -173,28 +175,11 @@ const IndexList = forwardRef((props: IProps, ref: ForwardedRef<IIndexListRef>) =
     setDataSource(newList || []);
   };
 
-  const handleFieldsChange = (field: any) => {
-    let { value } = field[0];
-    const { name: nameList } = field[0];
-    const name = nameList[0];
-    if (name === 'nullable') {
-      value = value ? 1 : 0;
-    }
-    const newData = dataSource.map((item) => {
-      if (item.key === editingData?.key) {
-        let editStatus = item.editStatus;
-        if (editStatus !== EditColumnOperationType.Add) {
-          editStatus = EditColumnOperationType.Modify;
-        }
-        return {
-          ...item,
-          [name]: value,
-          editStatus,
-        };
-      }
-      return item;
-    });
-    setDataSource(newData);
+  const updateEditingIndex = (changes: Partial<IIndexItem>) => {
+    const original = oldDataSource.find((item) => item.key === editingData?.key);
+    setDataSource((rows) =>
+      rows.map((item) => (item.key === editingData?.key ? updateIndex(item, changes, original) : item)),
+    );
   };
 
   const onDragEnd = ({ active, over }: DragEndEvent) => {
@@ -259,7 +244,13 @@ const IndexList = forwardRef((props: IProps, ref: ForwardedRef<IIndexListRef>) =
             <Form.Item name="type" style={{ margin: 0 }}>
               <Select style={{ width: '100%' }}>
                 {databaseSupportField?.indexTypes?.map((i) => (
-                  <Select.Option key={i.value} value={i.value}>
+                  <Select.Option
+                    key={i.value}
+                    value={i.value}
+                    disabled={
+                      record.columnList?.some((part) => part.expression != null) && !supportsExpressions(i.value)
+                    }
+                  >
                     {i.label}
                   </Select.Option>
                 ))}
@@ -275,11 +266,7 @@ const IndexList = forwardRef((props: IProps, ref: ForwardedRef<IIndexListRef>) =
         dataIndex: 'columnList',
         render: (columnList: IIndexIncludeColumnItem[], record: IIndexItem) => {
           const editable = isEditing(record);
-          const text = columnList
-            ?.map((t) => {
-              return `${t.columnName}`;
-            })
-            .join(',');
+          const text = columnList?.map((part) => part.expression ?? part.columnName).join(',');
           return editable ? (
             <div className={styles.columnListCell}>
               <span
@@ -390,26 +377,9 @@ const IndexList = forwardRef((props: IProps, ref: ForwardedRef<IIndexListRef>) =
   }, [isEditing, databaseType]);
 
   const getIncludeColInfo = () => {
-    setDataSource(
-      dataSource.map((i) => {
-        const columnList = includeColRef.current?.getIncludeColInfo();
-        // Compare the old and new IncludeColInfo values.
-        if (i.key === editingData?.key && columnList) {
-          i.columnList = columnList;
-          oldDataSource.map((old) => {
-            if (old.key === editingData?.key) {
-              if (!lodash.isEqual(old.columnList, columnList)) {
-                i.editStatus = EditColumnOperationType.Modify;
-              } else {
-                i.editStatus = null;
-              }
-            }
-          });
-        }
-        return i;
-      }),
-    );
-
+    const columnList = includeColRef.current?.getIncludeColInfo();
+    if (!columnList) return;
+    updateEditingIndex({ columnList });
     setIncludeColModalOpen(false);
   };
 
@@ -423,15 +393,7 @@ const IndexList = forwardRef((props: IProps, ref: ForwardedRef<IIndexListRef>) =
     };
   };
 
-  const indexIncludedColumnList: IIndexIncludeColumnItem[] = useMemo(() => {
-    let list: IIndexIncludeColumnItem[] = [];
-    dataSource.forEach((i) => {
-      if (i.key === editingData?.key) {
-        list = i.columnList || [];
-      }
-    });
-    return list;
-  }, [includeColModalOpen]);
+  const currentIndex = dataSource.find((item) => item.key === editingData?.key);
 
   return (
     <div className={classnames(styles.container)}>
@@ -441,7 +403,7 @@ const IndexList = forwardRef((props: IProps, ref: ForwardedRef<IIndexListRef>) =
         <Button onClick={moveData.bind(null, 'up')}>Move Up</Button>
         <Button onClick={moveData.bind(null, 'down')}>Move Down</Button>
       </div> */}
-      <Form className={styles.formBox} form={form} onFieldsChange={handleFieldsChange}>
+      <Form className={styles.formBox} form={form} onValuesChange={updateEditingIndex}>
         <div className={styles.tableBox} ref={tableBoxRef}>
           <DndContext modifiers={[restrictToVerticalAxis]} onDragEnd={onDragEnd}>
             <SortableContext items={dataSource.map((i) => i.key!)} strategy={verticalListSortingStrategy}>
@@ -483,7 +445,13 @@ const IndexList = forwardRef((props: IProps, ref: ForwardedRef<IIndexListRef>) =
         maskClosable={false}
         destroyOnClose={true}
       >
-        <IncludeCol includedColumnList={indexIncludedColumnList} ref={includeColRef} />
+        {includeColModalOpen && currentIndex && (
+          <IncludeCol
+            includedColumnList={currentIndex.columnList || []}
+            allowExpressions={!!databaseSupportField.supportFunctionalIndexes && supportsExpressions(currentIndex.type)}
+            ref={includeColRef}
+          />
+        )}
       </Modal>
     </div>
   );

@@ -71,6 +71,33 @@ class MysqlMetaDataColumnTypeTest {
         assertFalse(columns.get(0).getVisible());
     }
 
+    @Test
+    void readsEscapedArrayExpressionWithoutAddingAnExplicitDirection() {
+        var connection = connectionWithColumnRow(Map.of("Key_name", "idx", "Index_type", "BTREE",
+                "Collation", "A", "Visible", "YES",
+                "Expression", "cast(json_extract(`tags`,_utf8mb4\\'$.ids\\') as unsigned array)"));
+        var part = new MysqlMetaData().indexes(connection, "app", null, "users").get(0).getColumnList().get(0);
+
+        assertNull(part.getColumnName());
+        assertEquals("cast(json_extract(`tags`,_utf8mb4'$.ids') as unsigned array)", part.getExpression());
+        assertNull(part.getAscOrDesc());
+    }
+
+    @Test
+    void readsOrdinaryKeysWithoutAnExpressionFieldAndKeepsScalarDirection() {
+        var metadata = new MysqlMetaData();
+        var ordinary = connectionWithColumnRow(Map.of("Key_name", "idx", "Column_name", "code", "Collation", "A"));
+        var part = metadata.indexes(ordinary, "app", null, "users").get(0).getColumnList().get(0);
+        assertEquals("code", part.getColumnName());
+        assertNull(part.getExpression());
+        assertEquals("ASC", part.getAscOrDesc());
+
+        var scalar = connectionWithColumnRow(Map.of("Key_name", "idx", "Expression", "lower(`code`)", "Collation", "D"));
+        part = metadata.indexes(scalar, "app", null, "users").get(0).getColumnList().get(0);
+        assertEquals("lower(`code`)", part.getExpression());
+        assertEquals("DESC", part.getAscOrDesc());
+    }
+
     private static Connection connectionWithColumnRow(Map<String, String> row) {
         ResultSet resultSet = (ResultSet) Proxy.newProxyInstance(MysqlMetaDataColumnTypeTest.class.getClassLoader(),
                 new Class<?>[] {ResultSet.class}, new SingleRowResultSet(row));
@@ -107,6 +134,8 @@ class MysqlMetaDataColumnTypeTest {
                     yield hasNext;
                 }
                 case "getString" -> row.get(args[0]);
+                case "getShort" -> (short) 1;
+                case "getLong" -> 0L;
                 default -> defaultValue(method.getReturnType());
             };
         }

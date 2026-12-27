@@ -13,6 +13,8 @@ import ai.chat2db.community.domain.api.config.DriverConfig;
 import ai.chat2db.community.domain.api.model.PageResponse;
 import ai.chat2db.community.domain.api.model.metadata.Table;
 import ai.chat2db.community.domain.api.model.metadata.TableColumn;
+import ai.chat2db.community.domain.api.model.metadata.TableIndex;
+import ai.chat2db.community.domain.api.model.metadata.TableIndexColumn;
 import ai.chat2db.community.domain.api.model.request.db.DbTablePageQueryRequest;
 import ai.chat2db.community.domain.api.model.request.db.DbTableQueryRequest;
 import ai.chat2db.community.domain.core.cache.MemoryCacheManage;
@@ -45,6 +47,15 @@ class DbMetadataAccessPolicyTest {
             @Override
             public List<TableColumn> columns(Connection connection, TableMetadataRequest request) {
                 return List.of(column("id"), column("secret_value"));
+            }
+
+            @Override
+            public List<TableIndex> indexes(Connection connection, TableMetadataRequest request) {
+                var id = TableIndexColumn.builder().columnName("id").build();
+                var expression = TableIndexColumn.builder().expression("lower(secret_value)").build();
+                return new ArrayList<>(List.of(
+                        TableIndex.builder().name("ordinary").columnList(List.of(id)).build(),
+                        TableIndex.builder().name("mixed").columnList(List.of(id, expression)).build()));
             }
         };
         previousPlugin = Chat2DBContext.PLUGIN_MAP.put(DB_TYPE, new IPlugin() {
@@ -115,6 +126,15 @@ class DbMetadataAccessPolicyTest {
         List<TableColumn> columns = service().queryColumns(request);
 
         assertEquals(List.of("id"), columns.stream().map(TableColumn::getName).toList());
+    }
+
+    @Test
+    void doesNotExposeOrTruncateMixedExpressionIndexesWhenColumnsAreHidden() {
+        DbTableQueryRequest request = DbTableQueryRequest.builder()
+                .dataSourceId(DATA_SOURCE_ID).databaseName(DATABASE).schemaName(SCHEMA)
+                .tableName("orders").refresh(true).build();
+
+        assertEquals(List.of("ordinary"), service().queryIndexes(request).stream().map(TableIndex::getName).toList());
     }
 
     private DbTableServiceImpl service() {
