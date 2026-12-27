@@ -105,6 +105,22 @@ async function runShortcutTests() {
   const expectedRemapped = mockMonaco.KeyMod.CtrlCmd | mockMonaco.KeyMod.Shift | mockMonaco.KeyCode.KeyC;
   assert.equal(remappedKeybinding, expectedRemapped);
 
+  // A function key captured in Settings must register the corresponding SQL editor action.
+  const action = ShortcutAction.SqlExecuteCurrent;
+  const functionKeys = Object.fromEntries(Array.from({ length: 13 }, (_, i) => [`F${i + 1}`, 100 + i]));
+  const monaco = { ...mockMonaco, KeyCode: functionKeys };
+  for (let n = 1; n <= 12; n++) {
+    const key = `F${n}`;
+    assert.ok(isShortcutCaptureAllowed([key]));
+    const binding = getEventShortcutBinding({ key, code: key } as KeyboardEvent);
+    const config = getEffectiveShortcutConfig(action, { [action]: { binding } });
+    assert.equal(shortcutBindingToMonacoKeybinding(config.binding, monaco), functionKeys[key], key);
+  }
+  assert.equal(shortcutBindingToMonacoKeybinding('shift + f5', monaco), monaco.KeyMod.Shift | functionKeys.F5);
+  assert.equal(isShortcutCaptureAllowed(['F13']), false);
+  assert.equal(shortcutBindingToMonacoKeybinding('F13', monaco), null);
+  assert.equal(shortcutBindingToMonacoKeybinding(null, monaco), null);
+
   console.log('All shortcut tests passed successfully!');
 }
 
