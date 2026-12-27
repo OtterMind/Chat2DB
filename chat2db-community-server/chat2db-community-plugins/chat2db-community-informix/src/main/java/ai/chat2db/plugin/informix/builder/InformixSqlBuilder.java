@@ -19,13 +19,31 @@ import java.util.Set;
 
 import static ai.chat2db.plugin.informix.constant.InformixExplainConstants.EXPLAIN_PREFIX;
 import static ai.chat2db.plugin.informix.constant.InformixSqlBuilderConstants.*;
+import static ai.chat2db.spi.constant.DefaultSqlBuilderConstants.SQL_SELECT_2;
+import static ai.chat2db.spi.constant.DefaultSqlBuilderConstants.SQL_SELECT_COUNT_FROM;
 
-/** Informix table alterations and the EXPLAIN command handled by its executor. */
+/** Informix table queries, alterations and the EXPLAIN command handled by its executor. */
 public class InformixSqlBuilder extends DefaultSqlBuilder {
 
     private static final Set<String> LENGTH_TYPES = Set.of("CHAR", "CHARACTER", "NCHAR", "VARCHAR", "NVARCHAR",
             "LVARCHAR", "DECIMAL", "DEC", "NUMERIC", "MONEY");
     private static final Set<String> SCALE_TYPES = Set.of("DECIMAL", "DEC", "NUMERIC", "MONEY");
+
+    @Override
+    public String buildSelectTable(String databaseName, String schemaName, String tableName) {
+        return SQL_SELECT_2 + queryTable(databaseName, schemaName, tableName);
+    }
+
+    @Override
+    public String buildSelectCount(String databaseName, String schemaName, String tableName) {
+        return SQL_SELECT_COUNT_FROM + queryTable(databaseName, schemaName, tableName);
+    }
+
+    private static String queryTable(String database, String owner, String table) {
+        // Informix uses [database:][owner.]table. A missing owner must not turn the database into an owner.
+        String prefix = StringUtils.isBlank(database) ? "" : identifier(database) + ":";
+        return prefix + qualifiedTable(owner, table);
+    }
 
     @Override
     public String buildExplain(String sql) {

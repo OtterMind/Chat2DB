@@ -31,6 +31,29 @@ class InformixSqlBuilderTest {
     }
 
     @Test
+    void selectAndCountSeparateTheDatabaseFromTheOwnerWithAColon() {
+        ISqlBuilder builder = new InformixMetaData().getSqlBuilder();
+        assertEquals("SELECT * FROM xfxt:'xfxt'.gjzbx05",
+                builder.dql().buildSelectTable("xfxt", "xfxt", "gjzbx05"));
+        assertEquals("SELECT COUNT(1) FROM inventory:'Alice'.orders",
+                builder.dql().buildSelectCount("inventory", "Alice", "orders"));
+    }
+
+    @Test
+    void tableQueriesKeepDatabaseAndOwnerInTheirOwnSlots() {
+        InformixSqlBuilder builder = new InformixSqlBuilder();
+        assertEquals("SELECT * FROM inventory:orders", builder.buildSelectTable("inventory", null, "orders"));
+        assertEquals("SELECT * FROM 'Alice'.orders", builder.buildSelectTable("  ", "Alice", "orders"));
+        assertEquals("SELECT COUNT(1) FROM orders", builder.buildSelectCount(null, " ", "orders"));
+    }
+
+    @Test
+    void selectEscapesEachIdentifierWithoutSplittingDotsInNames() {
+        assertEquals("SELECT * FROM \"sales-db\":'team''o'.\"order.\"\"items\"",
+                new InformixSqlBuilder().buildSelectTable("sales-db", "team'o", "order.\"items"));
+    }
+
+    @Test
     void buildAlterTableUsesRenameTableSyntaxWhenNameChanges() {
         InformixSqlBuilder builder = new InformixSqlBuilder();
         Table oldTable = table("orders", List.of());
