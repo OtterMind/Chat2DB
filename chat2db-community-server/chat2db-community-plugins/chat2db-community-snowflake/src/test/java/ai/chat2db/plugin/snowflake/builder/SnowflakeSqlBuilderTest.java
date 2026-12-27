@@ -94,6 +94,38 @@ class SnowflakeSqlBuilderTest {
     }
 
     @Test
+    void tableRenameCannotRedirectLaterChangesToAnExistingTable() {
+        Table before = tableWithColumn("VARCHAR");
+        Table after = tableWithColumn("VARCHAR");
+        after.setName("USERS");
+        after.getColumnList().get(0).setEditStatus(EditStatusEnum.DELETE.name());
+
+        assertThrows(IllegalArgumentException.class, () -> builder.buildAlterTable(before, after));
+    }
+
+    @Test
+    void tableRenameMustAlsoBeSeparateFromCommentChanges() {
+        Table before = tableWithColumn("VARCHAR");
+        Table after = tableWithColumn("VARCHAR");
+        before.setComment("sales");
+        after.setName("customers");
+        after.setComment("Sales");
+
+        assertThrows(IllegalArgumentException.class, () -> builder.buildAlterTable(before, after));
+    }
+
+    @Test
+    void tableRenameAlonePreservesCaseAndQuotesBothNames() {
+        Table before = tableWithColumn("VARCHAR");
+        Table after = tableWithColumn("VARCHAR");
+        before.setName("Sales\"Data");
+        after.setName("SALES\"DATA");
+
+        assertEquals("ALTER TABLE \"Sales\"\"Data\"\nRENAME TO \"SALES\"\"DATA\";",
+                builder.buildAlterTable(before, after));
+    }
+
+    @Test
     void preservesCaseOnlyColumnRenamesIncludingEmbeddedQuotes() {
         Table oldTable = tableWithColumn("VARCHAR");
         Table newTable = tableWithColumn("VARCHAR");

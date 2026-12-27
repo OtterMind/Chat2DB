@@ -162,13 +162,8 @@ public class SnowflakeSqlBuilder extends DefaultSqlBuilder {
         // Snowflake requires a separate ALTER TABLE statement for each RENAME COLUMN.
         List<String> statements = new ArrayList<>();
         String tableName = quoteIdentifier(oldTable.getName());
-        if (!Objects.equals(oldTable.getName(), newTable.getName())) {
-            String newName = quoteIdentifier(newTable.getName());
-            statements.add(SQL_ALTER_TABLE + tableName + SQLConstants.LINE_SEPARATOR + SQL_RENAME + newName);
-            tableName = newName;
-        }
         String alter = SQL_ALTER_TABLE + tableName + SQLConstants.LINE_SEPARATOR + SQLConstants.TAB;
-        if (!StringUtils.equalsIgnoreCase(oldTable.getComment(), newTable.getComment())) {
+        if (!Objects.equals(oldTable.getComment(), newTable.getComment())) {
             statements.add(alter + SQL_SET_COMMENT + SQLConstants.SINGLE_QUOTE
                     + SnowflakeIdentifierProcessor.INSTANCE.escapeString(newTable.getComment()) + SQLConstants.SINGLE_QUOTE);
         }
@@ -180,6 +175,14 @@ public class SnowflakeSqlBuilder extends DefaultSqlBuilder {
             if (StringUtils.isNotBlank(action)) {
                 statements.add(alter + action);
             }
+        }
+        if (!Objects.equals(oldTable.getName(), newTable.getName())) {
+            // A failed rename must never direct subsequent statements at an existing table.
+            if (!statements.isEmpty()) {
+                throw new IllegalArgumentException("Rename the Snowflake table separately from other changes");
+            }
+            statements.add(SQL_ALTER_TABLE + tableName + SQLConstants.LINE_SEPARATOR
+                    + SQL_RENAME + quoteIdentifier(newTable.getName()));
         }
         return statements.isEmpty() ? SQLConstants.EMPTY
                 : String.join(SQLConstants.SEMICOLON_LINE_SEPARATOR, statements) + SQLConstants.SEMICOLON;
