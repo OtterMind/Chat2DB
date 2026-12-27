@@ -78,6 +78,43 @@ class H2KeyDdlTest {
     }
 
     @Test
+    void readsLegacyConstraintsWithoutIndexNamesOnTableConstraints() throws SQLException {
+        try (Connection source = DriverManager.getConnection("jdbc:h2:mem:;OLD_INFORMATION_SCHEMA=TRUE");
+             Connection target = DriverManager.getConnection("jdbc:h2:mem:");
+             Statement create = source.createStatement();
+             Statement replay = target.createStatement()) {
+            create.execute("CREATE TABLE rates (id INT PRIMARY KEY, a INT, b INT, CONSTRAINT u UNIQUE(b, a))");
+            replay.execute(new H2Meta().tableDDL(source, source.getCatalog(), "PUBLIC", "RATES"));
+            replay.execute("INSERT INTO rates VALUES(1, 2, 3)");
+            assertEquals("23505", assertThrows(SQLException.class,
+                () -> replay.execute("INSERT INTO rates VALUES(1, 3, 2)")).getSQLState());
+            assertEquals("23505", assertThrows(SQLException.class,
+                () -> replay.execute("INSERT INTO rates VALUES(2, 2, 3)")).getSQLState());
+        }
+    }
+
+    @Test
+    void preservesNullsNotDistinctForConstraintsAndStandaloneIndexes() throws SQLException {
+        try (Connection source = DriverManager.getConnection("jdbc:h2:mem:");
+             Connection target = DriverManager.getConnection("jdbc:h2:mem:");
+             Statement create = source.createStatement();
+             Statement replay = target.createStatement()) {
+            try (var columns = source.getMetaData().getColumns(null, "INFORMATION_SCHEMA", "INDEXES", "NULLS_DISTINCT")) {
+                org.junit.jupiter.api.Assumptions.assumeTrue(columns.next(), "Requires H2 NULLS_DISTINCT metadata");
+            }
+            create.execute("CREATE TABLE rates (a INT UNIQUE NULLS NOT DISTINCT, b INT, c INT)");
+            create.execute("CREATE UNIQUE NULLS ALL DISTINCT INDEX u ON rates(b, c)");
+            replay.execute(new H2Meta().tableDDL(source, source.getCatalog(), "PUBLIC", "RATES"));
+            replay.execute("INSERT INTO rates VALUES(NULL, 1, 2), (1, NULL, 2)");
+            assertEquals("23505", assertThrows(SQLException.class,
+                () -> replay.execute("INSERT INTO rates VALUES(NULL, 3, 4)")).getSQLState());
+            assertEquals("23505", assertThrows(SQLException.class,
+                () -> replay.execute("INSERT INTO rates VALUES(2, NULL, 2)")).getSQLState());
+            replay.execute("INSERT INTO rates VALUES(3, NULL, NULL), (4, NULL, NULL)");
+        }
+    }
+
+    @Test
     void userIndexesCanOccupyThePreferredNamesOfConstraintIndexes() throws SQLException {
         try (Connection source = DriverManager.getConnection("jdbc:h2:mem:");
              Connection target = DriverManager.getConnection("jdbc:h2:mem:");

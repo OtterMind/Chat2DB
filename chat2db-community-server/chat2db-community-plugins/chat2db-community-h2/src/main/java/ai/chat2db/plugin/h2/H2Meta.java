@@ -205,6 +205,7 @@ public class H2Meta extends DefaultMetaService implements IDbMetaData {
         boolean unique;
         boolean generated;
         String primaryKey;
+        String nulls = "";
     }
 
     private String buildKeyDdl(Connection connection, String database, String schema, String table)
@@ -249,7 +250,7 @@ public class H2Meta extends DefaultMetaService implements IDbMetaData {
                 String include = index.included.length() == 0 ? "" : String.format(SQL_INCLUDE, index.included);
                 StringJoiner output = index.constraints.isEmpty() ? standalone : ddl;
                 output.add(index.unique
-                    ? String.format(SQL_CREATE_UNIQUE_INDEX, quotedName, target, columns, include)
+                    ? String.format(SQL_CREATE_UNIQUE_INDEX, index.nulls, quotedName, target, columns, include)
                     : String.format(SQL_CREATE_INDEX, quotedName, target, columns));
             }
             index.constraints.forEach((key, parts) -> {
@@ -266,16 +267,39 @@ public class H2Meta extends DefaultMetaService implements IDbMetaData {
     // Multiple constraints can also share the same index.
     private void readKeyConstraints(Connection connection, String schema, String table, Map<String, Index> indexes)
         throws java.sql.SQLException {
-        try (var statement = connection.prepareStatement(KEY_CONSTRAINTS_SQL)) {
+        Set<String> fields = new HashSet<>();
+        try (var probe = connection.createStatement(); var rows = probe.executeQuery(INDEX_METADATA_SQL)) {
+            var metadata = rows.getMetaData();
+            for (int i = 1; i <= metadata.getColumnCount(); i++) {
+                fields.add(metadata.getColumnName(i).toUpperCase(Locale.ROOT));
+            }
+        }
+        String sql = fields.contains("CONSTRAINT_NAME") ? LEGACY_KEY_CONSTRAINTS_SQL : KEY_CONSTRAINTS_SQL;
+        try (var statement = connection.prepareStatement(sql)) {
             statement.setString(1, schema);
             statement.setString(2, table);
             try (ResultSet keys = statement.executeQuery()) {
                 while (keys.next()) {
-                    Index index = Objects.requireNonNull(indexes.get(keys.getString("INDEX_NAME")));
+                    Index index = indexes.get(keys.getString("INDEX_NAME"));
+                    if (index == null || !index.unique) {
+                        continue;
+                    }
+                    if (fields.contains("NULLS_DISTINCT")) {
+                        index.nulls = switch (Objects.toString(keys.getString("NULLS_DISTINCT"), "")) {
+                            case "YES" -> SQL_NULLS_DISTINCT;
+                            case "NO" -> SQL_NULLS_NOT_DISTINCT;
+                            case "ALL" -> SQL_NULLS_ALL_DISTINCT;
+                            default -> "";
+                        };
+                    }
+                    if (keys.getString("CONSTRAINT_NAME") == null) {
+                        continue;
+                    }
                     index.generated = keys.getBoolean("IS_GENERATED");
                     String name = H2IdentifierProcessor.INSTANCE.quoteIdentifierAlways(keys.getString("CONSTRAINT_NAME"));
                     boolean primary = "PRIMARY KEY".equals(keys.getString("CONSTRAINT_TYPE"));
-                    String key = String.format(primary ? SQL_PRIMARY_KEY : SQL_UNIQUE_KEY, name);
+                    String key = String.format(primary ? SQL_PRIMARY_KEY : SQL_UNIQUE_KEY, name)
+                        + (primary ? "" : index.nulls);
                     if (primary) {
                         index.primaryKey = key;
                     }
