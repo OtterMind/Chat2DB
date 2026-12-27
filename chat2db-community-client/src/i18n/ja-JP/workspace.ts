@@ -248,6 +248,7 @@ export default {
   'workspace.task.resume.confirmSource': 'チェックポイント以降から続行します。ソースファイルは変更しないでください。',
   'workspace.task.resume.confirmReplay': 'キャンセル直前に DB へ書き込まれチェックポイントに含まれない最後のバッチ（≤500 行）は再生されます。対象テーブルに一意キーがあると競合するため、スキップ方針に切り替えるか、その範囲を先に削除してください。',
   'workspace.task.errorFile.download': 'エラーファイルをダウンロード',
+  'workspace.task.progress.loadFailed': 'タスクの進捗を更新できません。再試行しています...',
   'workspace.task.progress.rows': '{1} 行を処理しました',
   'workspace.task.progress.rowsOfTotal': '{1} / {2} 行を処理しました',
   'workspace.task.progress.rate': '{1} 行/秒',
