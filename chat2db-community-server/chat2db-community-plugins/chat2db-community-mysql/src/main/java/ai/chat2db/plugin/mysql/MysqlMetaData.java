@@ -336,6 +336,7 @@ public class MysqlMetaData extends DefaultMetaService implements IDbMetaData {
                     index.setSchemaName(schemaName);
                     index.setTableName(tableName);
                     index.setName(keyName);
+                    index.setOldName(keyName);
                     index.setUnique(!resultSet.getBoolean(FIELD_NON_UNIQUE));
                     index.setType(resultSet.getString(FIELD_INDEX_TYPE));
                     index.setMethod(resultSet.getString(FIELD_INDEX_TYPE));
@@ -385,7 +386,8 @@ public class MysqlMetaData extends DefaultMetaService implements IDbMetaData {
             String expression = resultSet.getString(FIELD_EXPRESSION);
             if (expression != null) {
                 // SHOW INDEX escapes the stored expression once, including quotes in identifiers.
-                tableIndexColumn.setExpression(expression.replace("\\'", "'").replace("\\\\", "\\"));
+                String decoded = expression.replace("\\'", "'").replace("\\\\", "\\");
+                tableIndexColumn.setExpression(MysqlIndexExpressionValidator.unwrap(decoded));
                 if (MysqlIndexExpressionValidator.isMultiValued(tableIndexColumn.getExpression())) {
                     // MySQL reports A even though an explicit direction is not legal here.
                     return tableIndexColumn;

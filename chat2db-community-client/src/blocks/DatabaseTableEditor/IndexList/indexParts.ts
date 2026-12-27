@@ -16,7 +16,9 @@ export function selectIndexColumn(part: IIndexIncludeColumnItem, columnName: str
 }
 
 export function isArrayExpression(expression?: string | null) {
-  return /^cast\s*\([\s\S]*\barray\s*\)$/i.test(expression?.trim() ?? '');
+  // A key part copied from SHOW CREATE TABLE may include enclosing parentheses.
+  const match = /^([(\s]*)cast\s*\([\s\S]*\barray\s*\)([)\s]*)$/i.exec(expression ?? '');
+  return !!match && match[1].replace(/\s/g, '').length === match[2].replace(/\s/g, '').length;
 }
 
 export function getIndexPartError(

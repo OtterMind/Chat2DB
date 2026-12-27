@@ -52,6 +52,22 @@ class MysqlFunctionalIndexTest {
     }
 
     @Test
+    void onlyTheBuilderWrapsAnEntireExpression() {
+        for (String expression : List.of("LOWER(code)", "`qty` * 3", "(qty + 1) * (qty + 2)",
+                "concat(`col)`, 'a(''b')", IDS)) {
+            for (String input : List.of(expression, "(" + expression + ")", "( ( " + expression + " ) )")) {
+                assertEquals("INDEX `idx` ((" + expression + "))",
+                        MysqlIndexTypeEnum.NORMAL.buildIndexScript(index(part(input))), input);
+            }
+        }
+        rejects(part("(qty, code)"));
+        rejects(part("(".repeat(65) + "qty + 1" + ")".repeat(65)));
+        rejects(part("(" + IDS + ")"), part(IDS));
+        connection.setDbVersion("8.0.16");
+        rejects(part("(" + IDS + ")"));
+    }
+
+    @Test
     void alteringTheExpressionAndVisibilityRequiresARebuild() {
         Table before = table(index(part("LOWER(code)")));
         TableIndex after = index(part("UPPER(code)"));

@@ -20,6 +20,14 @@ for (const type of ['Primary', 'Fulltext', 'Spatial', null]) assert.equal(suppor
 assert.equal(isArrayExpression(" cast (json_extract(doc, '$.x') AS CHAR(10) aRRaY\n) "), true);
 assert.equal(isArrayExpression("CAST('ARRAY' AS CHAR)"), false);
 assert.equal(isArrayExpression("JSON_EXTRACT(doc, '$.ARRAY')"), false);
+const wrappedArray = part({ expression: `( ( ${array} ) )`, ascOrDesc: 'DESC' });
+assert.equal(getIndexPartError([wrappedArray], true, false), 'editTable.error.multiValuedIndexVersion');
+assert.equal(
+  getIndexPartError([wrappedArray, part({ expression: array })], true, true),
+  'editTable.error.multipleArrayExpressions',
+);
+assert.equal(getIndexParts([wrappedArray])[0].ascOrDesc, null);
+assert.equal(isArrayExpression(`(${array}`), false);
 
 const drafts = [
   part({ key: 'a', columnName: 'name', subPart: 10 }),
@@ -65,5 +73,37 @@ const added = { ...index, editStatus: EditColumnOperationType.Add };
 assert.equal(updateIndex(added, parts).editStatus, EditColumnOperationType.Add);
 assert.deepEqual(getIndexParts([part({ expression: scalar })]), [{ expression: scalar }]);
 assert.equal(index.editStatus, null);
+
+// MySQL 8.0.46 expands JSON operators on readback. Opening the editor must preserve these key parts verbatim.
+const readBack = (field: string, order: string): IIndexItem => ({
+  ...index,
+  name: 'idx_mix',
+  columnList: [
+    part({ columnName: 'code', expression: null, ascOrDesc: 'DESC' }),
+    part({
+      columnName: null,
+      expression: `cast(json_unquote(json_extract(\`data\`,_utf8mb4'$.${field}')) as unsigned)`,
+      ascOrDesc: order,
+      subPart: 0,
+    }),
+    part({
+      columnName: null,
+      expression: "cast(json_extract(`data`,_utf8mb4'$.ids') as unsigned array)",
+      ascOrDesc: null,
+      subPart: 0,
+    }),
+  ],
+});
+const stored = readBack('score', 'ASC');
+const [code, score, ids] = stored.columnList;
+const rank = { ...score, expression: "CAST(data->>'$.rank' AS UNSIGNED)", ascOrDesc: 'DESC' };
+const edited = updateIndex(stored, { columnList: getIndexParts([code, rank, ids]) }, stored);
+assert.equal(edited.editStatus, EditColumnOperationType.Modify);
+assert.deepEqual(edited.columnList, [code, rank, ids]);
+assert.deepEqual(stored, readBack('score', 'ASC'));
+for (const saved of [stored, readBack('rank', 'DESC')]) {
+  const reopened = saved.columnList.map((item, i) => ({ ...item, key: String(i) }));
+  assert.deepEqual(updateIndex(saved, { columnList: getIndexParts(reopened) }, saved), saved);
+}
 
 console.log('indexParts tests passed');

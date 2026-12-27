@@ -84,6 +84,17 @@ class MysqlMetaDataColumnTypeTest {
     }
 
     @Test
+    void readbackKeepsTheOriginalIndexNameAndOnlyInternalGrouping() {
+        var connection = connectionWithColumnRow(Map.of("Key_name", "old_idx", "Collation", "D",
+                "Expression", "(((`qty` + 1) * (`qty` + 2)))"));
+        var index = new MysqlMetaData().indexes(connection, "app", null, "users").get(0);
+
+        assertEquals("old_idx", index.getOldName());
+        assertEquals("(`qty` + 1) * (`qty` + 2)", index.getColumnList().get(0).getExpression());
+        assertEquals("DESC", index.getColumnList().get(0).getAscOrDesc());
+    }
+
+    @Test
     void readsOrdinaryKeysWithoutAnExpressionFieldAndKeepsScalarDirection() {
         var metadata = new MysqlMetaData();
         var ordinary = connectionWithColumnRow(Map.of("Key_name", "idx", "Column_name", "code", "Collation", "A"));

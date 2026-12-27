@@ -19,6 +19,7 @@ import java.util.regex.Pattern;
 /** Validate a single scalar key part without reformatting JSON paths or charset introducers. */
 public final class MysqlIndexExpressionValidator {
 
+    private static final int MAX_DEPTH = 64;
     private static final Pattern ARRAY_CAST = Pattern.compile("(?is)^cast\\s*\\(.*\\barray\\s*\\)$");
     private static final String SCALAR_TYPE = "(?:(?:un)?signed(?:\\s+integer)?|date|(?:datetime|time|char)"
             + "(?:\\s*\\(\\s*\\d+\\s*\\))?|decimal(?:\\s*\\(\\s*\\d+\\s*(?:,\\s*\\d+\\s*)?\\))?)";
@@ -38,13 +39,59 @@ public final class MysqlIndexExpressionValidator {
     private MysqlIndexExpressionValidator() {
     }
 
+    // SHOW INDEX can wrap arithmetic expressions. Only remove pairs that enclose the
+    // entire key part, leaving (a + b) * (c + d) and quoted parentheses untouched.
+    static String unwrap(String value) {
+        String sql = value.trim();
+        if (!sql.startsWith("(") || !sql.endsWith(")")) {
+            return sql;
+        }
+        int[] firstClose = new int[MAX_DEPTH];
+        int depth = 0;
+        int end = 0;
+        Matcher tokens = TOKEN.matcher(sql);
+        while (tokens.region(end, sql.length()).lookingAt()) {
+            char c = sql.charAt(end);
+            end = tokens.end();
+            if (c == '(' && ++depth > MAX_DEPTH) {
+                return sql;
+            }
+            if (c == ')') {
+                if (--depth < 0) {
+                    return sql;
+                }
+                if (firstClose[depth] == 0) {
+                    firstClose[depth] = end;
+                }
+            }
+        }
+        if (end != sql.length() || depth != 0) {
+            return sql;
+        }
+        int start = 0;
+        for (int close : firstClose) {
+            if (start >= end || sql.charAt(start) != '(' || close != end) {
+                break;
+            }
+            start++;
+            end--;
+            while (start < end && Character.isWhitespace(sql.charAt(start))) {
+                start++;
+            }
+            while (start < end && Character.isWhitespace(sql.charAt(end - 1))) {
+                end--;
+            }
+        }
+        return sql.substring(start, end);
+    }
+
     public static boolean isMultiValued(String sql) {
-        return ARRAY_CAST.matcher(sql.trim()).matches();
+        return ARRAY_CAST.matcher(unwrap(sql)).matches();
     }
 
     public static String validate(String value) {
-        String sql = value.trim();
-        boolean array = isMultiValued(sql);
+        String sql = unwrap(value);
+        boolean array = ARRAY_CAST.matcher(sql).matches();
         String version = MysqlVersionSupport.currentMysqlVersion();
         if (!MysqlVersionSupport.supportsFunctionalIndexes(version)) {
             throw new IllegalArgumentException("Functional indexes require MySQL 8.0.13 or later");
@@ -112,7 +159,7 @@ public final class MysqlIndexExpressionValidator {
     private static String checkTokens(String sql, boolean array, StringBuilder expression) {
         Matcher tokens = TOKEN.matcher(sql);
         StringBuilder checked = new StringBuilder();
-        boolean[] jsonValue = new boolean[65];
+        boolean[] jsonValue = new boolean[MAX_DEPTH + 1];
         String previous = "";
         int depth = 0;
         int count = 0;
