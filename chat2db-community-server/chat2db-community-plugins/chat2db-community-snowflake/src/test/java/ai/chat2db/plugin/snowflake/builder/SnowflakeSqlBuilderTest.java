@@ -165,6 +165,19 @@ class SnowflakeSqlBuilderTest {
     }
 
     @Test
+    void rejectsARenameThatWouldDiscardAnEditorCharsetChange() {
+        Table before = tableWithColumn("VARCHAR");
+        Table after = tableWithColumn("VARCHAR");
+        TableColumn edited = after.getColumnList().get(0);
+        edited.setOldColumn(before.getColumnList().get(0));
+        edited.setName("Name");
+        edited.setCharSetName("utf8");
+        edited.setEditStatus(EditStatusEnum.MODIFY.name());
+
+        assertThrows(IllegalArgumentException.class, () -> builder.buildAlterTable(before, after));
+    }
+
+    @Test
     void renameDoesNotRequireFormattingTheJdbcColumnType() {
         Table before = tableWithColumn("TIMESTAMP_NTZ");
         Table after = tableWithColumn("TIMESTAMP_NTZ");

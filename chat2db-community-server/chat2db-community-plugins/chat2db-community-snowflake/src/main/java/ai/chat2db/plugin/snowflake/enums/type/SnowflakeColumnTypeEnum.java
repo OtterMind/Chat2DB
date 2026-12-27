@@ -183,6 +183,7 @@ public enum SnowflakeColumnTypeEnum implements IColumnBuilder {
                 || !Objects.equals(original.getNullable(), edited.getNullable())
                 || !Objects.equals(original.getDefaultValue(), edited.getDefaultValue())
                 || !Objects.equals(original.getAutoIncrement(), edited.getAutoIncrement())
+                || !Objects.equals(original.getCharSetName(), edited.getCharSetName())
                 || !Objects.equals(original.getCollationName(), edited.getCollationName())
                 || !Objects.equals(original.getComment(), edited.getComment()));
     }
