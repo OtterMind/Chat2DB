@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { getHeaderMetadataRows } from '../ResultSetTable/headerMetadata';
+import { formatColumnLocateLabel, getHeaderMetadataRows } from '../ResultSetTable/headerMetadata';
 import { getResultColumnTitle } from '../ResultSetTable/utils/columnTitle';
 import { createResultHeaderCustomRender } from '../ResultSetTable/headerRender';
 import { retainPinnedResults } from '../../resultTabPinning';
@@ -14,6 +14,7 @@ import {
   canFreezeResultColumns,
   canHideResultColumn,
   canHideResultColumns,
+  focusResultColumn,
   getNextFrozenResultColumnFields,
   getResultCellMetaAtTableColumn,
   getResultColumnNameAtTableColumn,
@@ -226,6 +227,73 @@ test('result search matches custom-rendered field names and regular cell values'
   assert.equal(matchResultSearchValue('primary', '', { col: 1, row: 0, table }), true);
   assert.equal(matchResultSearchValue('missing', '', { col: 1, row: 0, table }), false);
   assert.equal(matchResultSearchValue('customer', 'customer-001', { col: 1, row: 1, table }), true);
+});
+
+test('locate labels preserve SQL aliases containing replacement and plural tokens', () => {
+  const alias = 'cost$$ $& {a|b}';
+  assert.equal(formatColumnLocateLabel('Apply and locate {1}', alias), `Apply and locate ${alias}`);
+  assert.equal(formatColumnLocateLabel('应用、显示并定位到 {1} 列', alias), `应用、显示并定位到 ${alias} 列`);
+});
+
+test('manage columns can reveal and locate a hidden field without losing other draft changes', () => {
+  const draft = new Set(['3', '7', '187']);
+  const next = updateHiddenResultColumnFields(['1', '3', '7', '187'], draft, '187', true);
+  assert.deepEqual([...next], ['3', '7']);
+  assert.deepEqual([...draft], ['3', '7', '187']);
+  assert.match(columnVisibilityModalSource, /onClick=\{\(\) => onConfirm\(new Set\(draftHiddenFields\), field\)\}/);
+  assert.match(resultSetTableComponentSource, /afterClose=\{handleColumnVisibilityClosed\}/);
+});
+
+function createColumnFocusTable() {
+  const calls: unknown[] = [];
+  // Series number, frozen field, then a reordered field.
+  const fields = [undefined, '187', '3'];
+  const element = { clientWidth: 600, clientHeight: 300, focus: () => calls.push('focus') };
+  const table = {
+    rowCount: 100,
+    columnHeaderLevelCount: 1,
+    isReleased: false,
+    getTableIndexByField: (field: unknown) => fields.indexOf(String(field)),
+    getBodyVisibleRowRange: () => ({ rowStart: 42, rowEnd: 55 }),
+    getColsWidth: () => 120,
+    getElement: () => element as unknown as HTMLElement,
+    scrollToCell: (position: { col?: number }) => calls.push(position),
+    selectCell: (...args: unknown[]) => calls.push(args),
+  };
+  return { table, calls, element };
+}
+
+test('locate resolves the live field after hiding, freezing and reordering without resetting the row', () => {
+  const { table, calls } = createColumnFocusTable();
+  focusResultColumn(table, '3');
+  focusResultColumn(table, '187');
+  assert.deepEqual(calls, [
+    { col: 2 }, [2, 42, false, false, false], 'focus',
+    { col: 1 }, [1, 42, false, false, false], 'focus',
+  ]);
+});
+
+test('locate focuses the header when no data rows are visible', () => {
+  const { table, calls } = createColumnFocusTable();
+  focusResultColumn({ ...table, rowCount: 1 }, '187');
+  assert.deepEqual(calls, [{ col: 1 }, [1, 0, false, false, false], 'focus']);
+});
+
+test('locate corrects the scroll offset if VTable measures new column widths during the jump', () => {
+  const { table, calls } = createColumnFocusTable();
+  table.getColsWidth = () => (calls.length ? 21000 : 18530);
+  focusResultColumn(table, '3');
+  assert.deepEqual(calls, [{ col: 2 }, { col: 2 }, [2, 42, false, false, false], 'focus']);
+});
+
+test('locate skips missing fields, released grids and empty layouts', () => {
+  const { table, calls, element } = createColumnFocusTable();
+  focusResultColumn(table, '2');
+  focusResultColumn({ ...table, isReleased: true }, '3');
+  focusResultColumn({ ...table, rowCount: 0 }, '3');
+  element.clientWidth = 0;
+  focusResultColumn(table, '3');
+  assert.deepEqual(calls, []);
 });
 
 test('record field focus updates the cell used by the value inspector', () => {

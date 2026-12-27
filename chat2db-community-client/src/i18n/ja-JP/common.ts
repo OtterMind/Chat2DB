@@ -257,6 +257,8 @@ export default {
   'common.text.showHideColumns': '列を管理',
   'common.text.manageColumns.tooltip':
     '列を検索し、現在の結果セットに表示する列を選択します。少なくとも 1 列は表示する必要があります。',
+  'common.button.locateColumn': '適用して {1} に移動',
+  'common.button.showAndLocateColumn': '適用して {1} を表示し、その列に移動',
   'common.button.hideColumn': 'この列を非表示',
   'common.button.hideSelectedColumns': '選択した列を非表示',
   'common.button.showAllColumns': 'すべての列を表示',

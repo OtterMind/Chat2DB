@@ -20,6 +20,11 @@ export function formatFieldType(header: ITableHeaderItem): string {
   return header.columnSize == null || fieldType.includes('(') ? fieldType : `${fieldType}(${header.columnSize})`;
 }
 
+export function formatColumnLocateLabel(template: string, name: string): string {
+  // SQL aliases can contain replacement tokens ($&, $$) or i18n plural syntax.
+  return template.replace('{1}', () => name);
+}
+
 export function getHeaderMetadataRows(
   header: ITableHeaderItem,
   visibility: HeaderMetadataVisibility = {},

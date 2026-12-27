@@ -1,9 +1,9 @@
 import { memo, useEffect, useMemo, useState } from 'react';
 import { Checkbox, Input, Modal, Tooltip } from 'antd';
-import { CircleHelp, Search } from 'lucide-react';
+import { CircleHelp, LocateFixed, Search } from 'lucide-react';
 import i18n from '@/i18n';
 import type { ITableHeaderItem } from '@/typings/database';
-import { formatFieldType } from './headerMetadata';
+import { formatColumnLocateLabel, formatFieldType } from './headerMetadata';
 import { updateHiddenResultColumnFields } from './columnState';
 import { useStyles } from './style';
 
@@ -17,10 +17,11 @@ interface IProps {
   columns: ResultColumnVisibilityOption[];
   hiddenFields: ReadonlySet<string>;
   onCancel: () => void;
-  onConfirm: (hiddenFields: Set<string>) => void;
+  onConfirm: (hiddenFields: Set<string>, field?: string) => void;
+  afterClose: () => void;
 }
 
-const ColumnVisibilityModal = ({ open, columns, hiddenFields, onCancel, onConfirm }: IProps) => {
+const ColumnVisibilityModal = ({ open, columns, hiddenFields, onCancel, onConfirm, afterClose }: IProps) => {
   const { styles } = useStyles();
   const [searchValue, setSearchValue] = useState('');
   const [draftHiddenFields, setDraftHiddenFields] = useState<Set<string>>(() => new Set(hiddenFields));
@@ -35,6 +36,8 @@ const ColumnVisibilityModal = ({ open, columns, hiddenFields, onCancel, onConfir
   }, [hiddenFields, open]);
 
   const visibleCount = fields.length - draftHiddenFields.size;
+  const locateTemplate = i18n('common.button.locateColumn');
+  const revealTemplate = i18n('common.button.showAndLocateColumn');
   const normalizedSearchValue = searchValue.trim().toLocaleLowerCase();
   const filteredColumns = useMemo(() => {
     if (!normalizedSearchValue) {
@@ -72,6 +75,7 @@ const ColumnVisibilityModal = ({ open, columns, hiddenFields, onCancel, onConfir
       okText={i18n('common.button.confirm')}
       cancelText={i18n('common.button.cancel')}
       onCancel={onCancel}
+      afterClose={afterClose}
       onOk={() => onConfirm(new Set(draftHiddenFields))}
       destroyOnClose
     >
@@ -86,22 +90,33 @@ const ColumnVisibilityModal = ({ open, columns, hiddenFields, onCancel, onConfir
       <div className={styles.columnVisibilityList}>
         {filteredColumns.map(({ field, header }) => {
           const checked = !draftHiddenFields.has(field);
+          const name = header.name?.trim() || '--';
+          const locateLabel = formatColumnLocateLabel(checked ? locateTemplate : revealTemplate, name);
           return (
-            <Checkbox
-              key={field}
-              checked={checked}
-              disabled={checked && visibleCount <= 1}
-              className={styles.columnVisibilityItem}
-              onChange={(event) => {
-                setDraftHiddenFields((current) =>
-                  updateHiddenResultColumnFields(fields, current, field, event.target.checked),
-                );
-              }}
-            >
-              <span className={styles.columnVisibilityName}>{header.name?.trim() || '--'}</span>
-              <span className={styles.columnVisibilityType}>{formatFieldType(header)}</span>
-              <span className={styles.columnVisibilityComment}>{header.comment?.trim() || '--'}</span>
-            </Checkbox>
+            <div key={field} className={styles.columnVisibilityItem}>
+              <Checkbox
+                checked={checked}
+                disabled={checked && visibleCount <= 1}
+                onChange={(event) => {
+                  setDraftHiddenFields((current) =>
+                    updateHiddenResultColumnFields(fields, current, field, event.target.checked),
+                  );
+                }}
+              >
+                <span className={styles.columnVisibilityName}>{name}</span>
+                <span className={styles.columnVisibilityType}>{formatFieldType(header)}</span>
+                <span className={styles.columnVisibilityComment}>{header.comment?.trim() || '--'}</span>
+              </Checkbox>
+              <button
+                type="button"
+                className={styles.locateColumn}
+                title={locateLabel}
+                aria-label={locateLabel}
+                onClick={() => onConfirm(new Set(draftHiddenFields), field)}
+              >
+                <LocateFixed aria-hidden="true" size={15} />
+              </button>
+            </div>
           );
         })}
       </div>
