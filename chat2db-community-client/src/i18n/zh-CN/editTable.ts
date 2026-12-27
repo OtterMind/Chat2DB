@@ -18,6 +18,7 @@ export default {
   'editTable.label.index': '序号',
   'editTable.label.columnName': '列名',
   'editTable.label.expression': '表达式',
+  'editTable.error.indexNameRequired': '请输入索引名称。',
   'editTable.error.indexColumnRequired': '请选择索引列。',
   'editTable.error.indexExpressionRequired': '请输入索引表达式。',
   'editTable.error.multiValuedIndexVersion': '多值索引需要 MySQL 8.0.17 或更高版本。',

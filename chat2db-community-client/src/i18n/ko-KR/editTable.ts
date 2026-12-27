@@ -18,6 +18,7 @@ export default {
   'editTable.label.index': '인덱스',
   'editTable.label.columnName': '열 이름',
   'editTable.label.expression': '표현식',
+  'editTable.error.indexNameRequired': '인덱스 이름을 입력하세요.',
   'editTable.error.indexColumnRequired': '인덱스 열을 선택하세요.',
   'editTable.error.indexExpressionRequired': '인덱스 표현식을 입력하세요.',
   'editTable.error.multiValuedIndexVersion': '다중 값 인덱스에는 MySQL 8.0.17 이상이 필요합니다.',

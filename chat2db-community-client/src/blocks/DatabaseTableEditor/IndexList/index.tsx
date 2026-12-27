@@ -14,7 +14,7 @@ import { type DragEndEvent, DndContext } from '@dnd-kit/core';
 import { restrictToVerticalAxis } from '@dnd-kit/modifiers';
 import { arrayMove, SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { Table, Input, Form, Select, Modal } from 'antd';
+import { Table, Input, Form, Select, Modal, type TableColumnsType } from 'antd';
 import { v4 as uuidv4 } from 'uuid';
 import IncludeCol, { IIncludeColRef } from '../IncludeCol';
 import { supportsExpressions, updateIndex } from './indexParts';
@@ -164,8 +164,9 @@ const IndexList = forwardRef((props: IProps, ref: ForwardedRef<IIndexListRef>) =
           if (i.editStatus === EditColumnOperationType.Add) {
             return null;
           }
+          // Discard pending edits, including a cleared name, when removing a stored index.
           return {
-            ...i,
+            ...(oldDataSource.find((original) => original.key === i.key) ?? i),
             editStatus: EditColumnOperationType.Delete,
           };
         }
@@ -203,7 +204,7 @@ const IndexList = forwardRef((props: IProps, ref: ForwardedRef<IIndexListRef>) =
   }));
 
   const columns = useMemo(() => {
-    const _columns = [
+    const _columns: TableColumnsType<IIndexItem> = [
       {
         key: 'sort',
         width: '40px',
@@ -422,7 +423,7 @@ const IndexList = forwardRef((props: IProps, ref: ForwardedRef<IIndexListRef>) =
                 onRow={onRow}
                 pagination={false}
                 rowKey="key"
-                columns={columns as any}
+                columns={columns}
                 scroll={{ x: '100%', y: tableScrollY }}
                 dataSource={dataSource.filter((i) => i.editStatus !== EditColumnOperationType.Delete)}
               />

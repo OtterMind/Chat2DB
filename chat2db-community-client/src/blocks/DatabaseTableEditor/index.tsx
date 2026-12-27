@@ -15,6 +15,7 @@ import { staticMessage } from '@chat2db/ui';
 import AIEntryButton from '@/components/AIEntryButton';
 import { useAIStore } from '@/store/ai';
 import { useWorkspaceStore } from '@/store/workspace';
+import { isUnnamedExpressionIndex } from './IndexList/indexParts';
 
 interface IProps {
   databaseBaseInfo: IDatabaseBaseInfo;
@@ -220,11 +221,17 @@ export default memo((props: IProps) => {
 
   function submit() {
     if (baseInfoRef.current && columnListRef.current && indexListRef.current) {
+      const indexList = indexListRef.current.getIndexListInfo();
+      if (indexList.some(isUnnamedExpressionIndex)) {
+        setCurrentTab('index');
+        staticMessage.error(i18n('editTable.error.indexNameRequired'));
+        return;
+      }
       const newTable = {
         ...oldTableDetails,
         ...baseInfoRef.current.getBaseInfo(),
         columnList: columnListRef.current.getColumnListInfo()!,
-        indexList: indexListRef.current.getIndexListInfo()!,
+        indexList,
       };
 
       const params: IModifyTableSqlParams = {

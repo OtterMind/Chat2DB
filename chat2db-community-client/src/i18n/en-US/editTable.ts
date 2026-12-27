@@ -18,6 +18,7 @@ export default {
   'editTable.label.index': 'Index',
   'editTable.label.columnName': 'Column name',
   'editTable.label.expression': 'Expression',
+  'editTable.error.indexNameRequired': 'Enter an index name.',
   'editTable.error.indexColumnRequired': 'Select an index column.',
   'editTable.error.indexExpressionRequired': 'Enter an index expression.',
   'editTable.error.multiValuedIndexVersion': 'Multi-valued indexes require MySQL 8.0.17 or later.',

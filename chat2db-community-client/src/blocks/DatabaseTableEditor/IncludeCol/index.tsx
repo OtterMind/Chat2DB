@@ -16,7 +16,7 @@ import { IColumnItemNew, IIndexIncludeColumnItem } from '@/typings';
 import { DatabaseCapability } from '@/constants';
 import { isDatabaseCapabilitySupported } from '@/utils/databaseJudgments';
 import i18n from '@/i18n';
-import { getIndexPartError, getIndexParts, isArrayExpression } from '../IndexList/indexParts';
+import { getIndexPartError, getIndexParts, isArrayExpression, selectIndexColumn } from '../IndexList/indexParts';
 import Iconfont from '@/components/Iconfont';
 import { useStyles } from '../ColumnList/style';
 
@@ -126,7 +126,7 @@ const IncludeCol = forwardRef((props: IProps, ref: ForwardedRef<IIncludeColRef>)
             style={{ width: '100%' }}
             value={record.columnName}
             options={columnList.map((i) => ({ label: i.name, value: i.name }))}
-            onChange={(columnName) => updatePart(record, { columnName })}
+            onChange={(columnName) => updatePart(record, selectIndexColumn(record, columnName))}
           />
         );
       },

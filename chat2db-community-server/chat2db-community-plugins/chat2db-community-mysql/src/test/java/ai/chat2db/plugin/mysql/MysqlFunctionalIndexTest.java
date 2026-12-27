@@ -100,6 +100,24 @@ class MysqlFunctionalIndexTest {
     }
 
     @Test
+    void preservesJsonValueDefaultsFromShowIndex() {
+        connection.setDbVersion("8.0.46");
+        String path = "json_value(`data`, _utf8mb4'$.city' ";
+        String stored = path + "returning char(30) default _utf8mb4'O\\'Neil' on empty)";
+        assertEquals(path + "returning char(30) default _utf8mb4'O''Neil' on empty)",
+                MysqlIndexExpressionValidator.validate(stored));
+        for (String suffix : List.of("returning signed default '10' on empty default '20' on error",
+                "default 'unknown' on empty", "returning unsigned default '0' on error")) {
+            String expression = path + suffix + ")";
+            assertEquals(expression, MysqlIndexExpressionValidator.validate(expression));
+        }
+        for (String suffix : List.of("default code on empty", "default '0' on error default '1' on empty",
+                "returning unsigned default '1' on empty, code", "default 'x' on empty /* comment */")) {
+            rejects(part(path + suffix + ")"));
+        }
+    }
+
+    @Test
     void rejectsMalformedOrAmbiguousKeyParts() {
         for (String input : List.of("", "  ", "id", "lower(", "a +", "a,b", "lower(code) DESC",
                 "lower(code)); SELECT 1", "lower(code) /* text */", "lower(code) -- text",

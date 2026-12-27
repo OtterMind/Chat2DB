@@ -23,11 +23,15 @@ public final class MysqlIndexExpressionValidator {
     private static final String SCALAR_TYPE = "(?:(?:un)?signed(?:\\s+integer)?|date|(?:datetime|time|char)"
             + "(?:\\s*\\(\\s*\\d+\\s*\\))?|decimal(?:\\s*\\(\\s*\\d+\\s*(?:,\\s*\\d+\\s*)?\\))?)";
     private static final Pattern ARRAY_TYPE = Pattern.compile("(?i)\\bas\\s+" + SCALAR_TYPE + "\\s+array\\s*\\)$");
-    // Druid treats JSON_VALUE as a generic function. Validate its typed suffix separately.
-    private static final Pattern RETURNING = Pattern.compile("(?i)returning\\s+(?:" + SCALAR_TYPE
-            + "|double|float|json)(?:\\s+(?:null|error)\\s+on\\s+empty)?(?:\\s+(?:null|error)\\s+on\\s+error)?(?=\\s*\\))");
+    private static final String STRING_LITERAL = "'(?:[^'\\\\]++|\\\\.|'')*+'";
+    // SHOW INDEX may prefix the literal in a DEFAULT clause with its character set.
+    private static final String JSON_ACTION = "(?:^|\\s+)(?:null|error|default\\s+(?:_[a-z0-9]+)?"
+            + STRING_LITERAL + ")\\s+on\\s+";
+    // Druid treats JSON_VALUE as a generic function. Check the suffix separately.
+    private static final Pattern JSON_OPTIONS = Pattern.compile("(?is)(?:returning\\s+(?:" + SCALAR_TYPE
+            + "|double|float|json))?(?:" + JSON_ACTION + "empty)?(?:" + JSON_ACTION + "error)?(?=\\s*\\))");
     private static final Pattern TOKEN = Pattern.compile(
-            "'(?:[^'\\\\]++|\\\\.|'')*+'|`(?:[^`]++|``)*+`|[a-zA-Z0-9_$]++|\\s++|[-+*/%(),.<>!=&|^]",
+            STRING_LITERAL + "|`(?:[^`]++|``)*+`|[a-zA-Z0-9_$]++|\\s++|[-+*/%(),.<>!=&|^]",
             Pattern.DOTALL);
     private static final Pattern ESCAPE = Pattern.compile("\\\\(.)", Pattern.DOTALL);
 
@@ -128,19 +132,20 @@ public final class MysqlIndexExpressionValidator {
                     || ",".equals(token) && depth == 0) {
                 throw new IllegalArgumentException("Invalid MySQL index expression");
             }
-            if (jsonValue[depth] && "RETURNING".equalsIgnoreCase(token) && previous.startsWith("'")) {
-                Matcher suffix = RETURNING.matcher(sql).region(end, sql.length());
+            if (jsonValue[depth] && previous.startsWith("'")
+                    && ("RETURNING".equalsIgnoreCase(token) || "DEFAULT".equalsIgnoreCase(token)
+                    || "NULL".equalsIgnoreCase(token) || "ERROR".equalsIgnoreCase(token))) {
+                Matcher suffix = JSON_OPTIONS.matcher(sql).region(end, sql.length());
                 if (!suffix.lookingAt()) {
                     throw new IllegalArgumentException("Invalid JSON_VALUE return type or options");
                 }
-                expression.append(suffix.group());
+                expression.append(normalizeQuotes(suffix.group()));
                 previous = token;
                 end = suffix.end();
                 continue;
             }
             if (token.startsWith("'")) {
-                // A doubled quote stays inside the string even with NO_BACKSLASH_ESCAPES.
-                token = ESCAPE.matcher(token).replaceAll(m -> "'".equals(m.group(1)) ? "''" : Matcher.quoteReplacement(m.group()));
+                token = normalizeQuotes(token);
             }
             if (!token.isBlank()) {
                 previous = token;
@@ -153,5 +158,10 @@ public final class MysqlIndexExpressionValidator {
             throw new IllegalArgumentException("Invalid MySQL index expression");
         }
         return checked.toString();
+    }
+
+    private static String normalizeQuotes(String sql) {
+        // A doubled quote stays inside the string even with NO_BACKSLASH_ESCAPES.
+        return ESCAPE.matcher(sql).replaceAll(m -> "'".equals(m.group(1)) ? "''" : Matcher.quoteReplacement(m.group()));
     }
 }

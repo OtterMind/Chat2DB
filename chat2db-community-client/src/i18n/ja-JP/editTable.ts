@@ -18,6 +18,7 @@ export default {
   'editTable.label.index': 'インデックス',
   'editTable.label.columnName': '名前',
   'editTable.label.expression': '式',
+  'editTable.error.indexNameRequired': 'インデックス名を入力してください。',
   'editTable.error.indexColumnRequired': 'インデックス列を選択してください。',
   'editTable.error.indexExpressionRequired': 'インデックス式を入力してください。',
   'editTable.error.multiValuedIndexVersion': '複数値インデックスには MySQL 8.0.17 以降が必要です。',

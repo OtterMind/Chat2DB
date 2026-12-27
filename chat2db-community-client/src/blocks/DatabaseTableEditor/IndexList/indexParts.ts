@@ -6,6 +6,15 @@ export function supportsExpressions(type: unknown) {
   return type === 'Normal' || type === 'Unique';
 }
 
+export function isUnnamedExpressionIndex(index: IIndexItem) {
+  return !index.name?.trim() && index.columnList?.some((part) => part.expression != null);
+}
+
+export function selectIndexColumn(part: IIndexIncludeColumnItem, columnName: string) {
+  // A prefix length belongs to the original column and may be invalid for its replacement.
+  return part.columnName !== columnName && part.subPart ? { columnName, subPart: null } : { columnName };
+}
+
 export function isArrayExpression(expression?: string | null) {
   return /^cast\s*\([\s\S]*\barray\s*\)$/i.test(expression?.trim() ?? '');
 }
@@ -15,7 +24,7 @@ export function getIndexPartError(
   allowExpressions: boolean,
   supportMultiValuedIndexes?: boolean,
 ) {
-  if (allowExpressions && parts.some((part) => part.expression == null && !part.columnName)) {
+  if (allowExpressions && (!parts.length || parts.some((part) => part.expression == null && !part.columnName))) {
     return 'editTable.error.indexColumnRequired';
   }
   if (parts.some((part) => part.expression != null && !part.expression.trim())) {

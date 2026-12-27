@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict';
 import { EditColumnOperationType } from '@/constants/editTable';
 import type { IIndexIncludeColumnItem, IIndexItem } from '@/typings';
-import { getIndexPartError, getIndexParts, isArrayExpression, supportsExpressions, updateIndex } from './indexParts';
+import {
+  getIndexPartError,
+  getIndexParts,
+  isArrayExpression,
+  isUnnamedExpressionIndex,
+  selectIndexColumn,
+  supportsExpressions,
+  updateIndex,
+} from './indexParts';
 
 const scalar = 'LOWER(email)';
 const array = "CAST(data->'$.tags' AS UNSIGNED ARRAY)";
@@ -30,6 +38,7 @@ assert.equal(getIndexPartError(drafts, true, true), undefined);
 assert.equal(getIndexPartError(drafts, true, false), 'editTable.error.multiValuedIndexVersion');
 assert.equal(getIndexPartError([...drafts, drafts[2]], true, true), 'editTable.error.multipleArrayExpressions');
 assert.equal(getIndexPartError([part({ expression: '  ' })], true, true), 'editTable.error.indexExpressionRequired');
+assert.equal(getIndexPartError([], true, true), 'editTable.error.indexColumnRequired');
 const blank = part({ columnName: null, expression: null });
 assert.equal(getIndexPartError([...drafts, blank], true, true), 'editTable.error.indexColumnRequired');
 assert.equal(getIndexPartError([blank], false), undefined);
@@ -38,6 +47,12 @@ assert.deepEqual(getIndexParts([blank, part({ columnName: 'x', collation: 'NOCAS
 ]);
 
 const index: IIndexItem = { name: 'idx', type: 'Normal', columnList: getIndexParts(drafts), editStatus: null };
+assert.equal(isUnnamedExpressionIndex(index), false);
+assert.equal(isUnnamedExpressionIndex({ ...index, name: '  ' }), true);
+assert.equal(isUnnamedExpressionIndex({ ...index, name: null, columnList: [] }), false);
+const prefix = index.columnList[0];
+assert.equal({ ...prefix, ...selectIndexColumn(prefix, 'name') }.subPart, 10);
+assert.equal({ ...prefix, ...selectIndexColumn(prefix, 'age') }.subPart, null);
 const parts = { columnList: getIndexParts(index.columnList) };
 for (const edit of [{ name: 'renamed' }, { visible: false }, { method: 'BTREE' }, { type: 'Unique' }, { comment: 'x' }]) {
   const updated = updateIndex(index, edit, index);
