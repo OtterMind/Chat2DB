@@ -22,6 +22,8 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.List;
+import java.util.NavigableSet;
+import java.util.TreeSet;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentSkipListMap;
 
@@ -40,6 +42,8 @@ public class LargeDataStorage<T> implements IWorkspaceLocalStorage<T> {
 
     private final int limit;
     private final Class<T> clazz;
+    // An unreadable detail is not a deletion. Keep its ID when rewriting or restoring the index.
+    private final NavigableSet<Long> unloadedIds = new TreeSet<>();
 
     protected LargeDataStorage(String name, Class<T> clazz, int limit) {
         this(name, clazz, limit, DB_STORAGE_PATH);
@@ -66,11 +70,7 @@ public class LargeDataStorage<T> implements IWorkspaceLocalStorage<T> {
                 if (StringUtils.isNotBlank(line)) {
                     try {
                         Long id = Long.parseLong(line.trim());
-                        String detail = FileUtil.readUtf8String(detailFilePath(id));
-                        if (StringUtils.isNotBlank(detail)) {
-                            T t = JSON.parseObject(detail, clazz);
-                            dataMap.put(id, t);
-                        }
+                        loadDetail(id);
                     } catch (Exception e) {
                         log.error("LargeDataStorage error", e);
                     }
@@ -81,6 +81,23 @@ public class LargeDataStorage<T> implements IWorkspaceLocalStorage<T> {
 
     protected String detailFilePath(Long id) {
         return storageDir + File.separator + id + ".json";
+    }
+
+    private void loadDetail(Long id) {
+        if (dataMap.containsKey(id)) {
+            return;
+        }
+        try {
+            T detail = JSON.parseObject(Files.readString(Path.of(detailFilePath(id))), clazz);
+            if (detail == null) {
+                throw new IllegalStateException("Empty storage detail " + id);
+            }
+            dataMap.put(id, detail);
+            unloadedIds.remove(id);
+        } catch (IOException | RuntimeException failure) {
+            unloadedIds.add(id);
+            throw new IllegalStateException("Cannot load storage detail " + id, failure);
+        }
     }
 
     @Override
@@ -155,12 +172,29 @@ public class LargeDataStorage<T> implements IWorkspaceLocalStorage<T> {
             return;
         }
 
+        if (unloadedIds.contains(id)) {
+            // The ID is already on disk, so no index write or eviction is needed.
+            saveDetailData(id, data);
+            unloadedIds.remove(id);
+            dataMap.put(id, data);
+            return;
+        }
+        Long evictedId = null;
+        if (limit > 0 && dataMap.size() + unloadedIds.size() >= limit) {
+            // Eviction needs the original detail for rollback. Retry before writing anything.
+            if (!unloadedIds.isEmpty() && (dataMap.isEmpty() || unloadedIds.first() < dataMap.firstKey())) {
+                loadDetail(unloadedIds.first());
+            }
+            evictedId = dataMap.firstKey();
+        }
         saveDetailData(id, data);
-        Long evictedId = limit > 0 && dataMap.size() >= limit ? dataMap.firstKey() : null;
         changeIndex(id, data, evictedId);
     }
 
     protected synchronized T removeDataStrict(Long id) {
+        if (id != null && unloadedIds.contains(id)) {
+            loadDetail(id);
+        }
         if (id == null || !dataMap.containsKey(id)) {
             return null;
         }
@@ -253,7 +287,12 @@ public class LargeDataStorage<T> implements IWorkspaceLocalStorage<T> {
 
     private String indexContent() {
         StringBuilder index = new StringBuilder();
-        dataMap.keySet().forEach(id -> index.append(id).append('\n'));
+        NavigableSet<Long> ids = dataMap.keySet();
+        if (!unloadedIds.isEmpty()) {
+            ids = new TreeSet<>(ids);
+            ids.addAll(unloadedIds);
+        }
+        ids.forEach(id -> index.append(id).append('\n'));
         return index.toString();
     }
 

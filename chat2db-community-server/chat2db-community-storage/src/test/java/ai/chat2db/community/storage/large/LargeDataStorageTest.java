@@ -5,6 +5,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -199,6 +202,79 @@ class LargeDataStorageTest {
             assertEquals(1, view.getDataList().size());
             assertEquals("before", view.getById(1L).getValue());
         }
+    }
+
+    @Test
+    void savingWhileADetailIsUnavailableKeepsItsIndexEntryAcrossReload() throws IOException {
+        TestStorage storage = new TestStorage(name, 10, baseDir);
+        storage.save(item("one", 1L));
+        Path detail = detailFile(1L).toPath();
+        Path hidden = Files.move(detail, baseDir.toPath().resolve("hidden.json"));
+
+        TestStorage partial = new TestStorage(name, 10, baseDir);
+        assertNull(partial.getById(1L));
+        partial.save(item("two", 2L));
+        Files.move(hidden, detail);
+
+        TestStorage reopened = new TestStorage(name, 10, baseDir);
+        assertEquals("one", reopened.getById(1L).getValue());
+        assertEquals("two", reopened.getById(2L).getValue());
+        assertEquals(List.of("1", "2"), FileUtil.readLines(indexFile(), "UTF-8"));
+    }
+
+    @Test
+    void deleteReloadsAnUnavailableDetailAndRollsBackADeletionFailure() throws IOException {
+        TestStorage storage = new TestStorage(name, 10, baseDir);
+        storage.save(item("before", 1L));
+        Path detail = detailFile(1L).toPath();
+        Path hidden = Files.move(detail, baseDir.toPath().resolve("hidden.json"));
+        FailingDetailStorage partial = new FailingDetailStorage(name, 10, baseDir);
+        assertThrows(IllegalStateException.class, () -> partial.delete(1L));
+        Files.move(hidden, detail);
+        partial.failAfterDelete = true;
+        assertThrows(IllegalStateException.class, () -> partial.delete(1L));
+        assertOriginalRecord(partial);
+
+        partial.failAfterDelete = false;
+        partial.delete(1L);
+        assertFalse(Files.exists(detail));
+        assertTrue(new TestStorage(name, 10, baseDir).getDataList().isEmpty());
+    }
+
+    @Test
+    void fullStorageMustNotEvictAnUnreadableRecordOrExceedTheLimit() throws IOException {
+        TestStorage storage = new TestStorage(name, 1, baseDir);
+        storage.save(item("before", 1L));
+        Path detail = detailFile(1L).toPath();
+        Path hidden = Files.move(detail, baseDir.toPath().resolve("hidden.json"));
+        TestStorage partial = new TestStorage(name, 1, baseDir);
+        assertThrows(IllegalStateException.class, () -> partial.save(item("two", 2L)));
+        assertFalse(detailFile(2L).exists());
+        Files.move(hidden, detail);
+        partial.save(item("two", 2L));
+        assertEquals(List.of("2"), FileUtil.readLines(indexFile(), "UTF-8"));
+        assertFalse(detailFile(1L).exists());
+    }
+
+    @Test
+    void aSkippedDetailSurvivesRollbackAndCanBeReplacedWithoutDuplicatingItsId() {
+        TestStorage storage = new TestStorage(name, 0, baseDir);
+        storage.save(item("first", 1L));
+        storage.save(item("second", 2L));
+        FileUtil.writeUtf8String("", detailFile(2L));
+
+        FailingDetailStorage partial = new FailingDetailStorage(name, 0, baseDir);
+        partial.failAfterIndex = true;
+        assertThrows(RuntimeException.class, () -> partial.save(item("third", 3L)));
+        assertEquals(List.of("1", "2"), FileUtil.readLines(indexFile(), "UTF-8"));
+        assertFalse(detailFile(3L).exists());
+
+        partial.failAfterIndex = false;
+        partial.save(item("recovered", 2L));
+        partial.save(item("third", 3L));
+        assertEquals(List.of("1", "2", "3"), FileUtil.readLines(indexFile(), "UTF-8"));
+        partial.delete(2L);
+        assertEquals(List.of("1", "3"), FileUtil.readLines(indexFile(), "UTF-8"));
     }
 
     @Test
