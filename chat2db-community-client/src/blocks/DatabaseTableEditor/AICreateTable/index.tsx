@@ -65,7 +65,7 @@ const AICreateTable = forwardRef((props: IProps, ref: ForwardedRef<IAICreateTabl
   );
 
   useEffect(() => {
-    if (status === SSERequestStatus.FINISH) {
+    if (status === SSERequestStatus.FINISH && content.trim()) {
       miscServices.characterHandler({ text: content }).then((res) => {
         monacoEditorRef.current?.getMonacoEditorRef()?.setValue(res, 'reset');
       });
