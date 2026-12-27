@@ -54,6 +54,10 @@ class LargeDataStorageTest {
 
     static class FailingDetailStorage extends TestStorage {
         private boolean failWrites;
+        private boolean failIndex;
+        private Long failDelete;
+        private boolean failAfterIndex;
+        private boolean failAfterDelete;
 
         FailingDetailStorage(String name, int limit, File baseDir) {
             super(name, limit, baseDir);
@@ -65,6 +69,28 @@ class LargeDataStorageTest {
                 throw new IllegalStateException("simulated detail write failure");
             }
             super.saveDetailData(id, data);
+        }
+
+        @Override
+        protected void saveDataListOrThrow() {
+            if (failIndex) {
+                throw new IllegalStateException("index write failed");
+            }
+            super.saveDataListOrThrow();
+            if (failAfterIndex) {
+                throw new IllegalStateException("failure after index replacement");
+            }
+        }
+
+        @Override
+        protected void deleteDetailData(Long id) {
+            if (id.equals(failDelete)) {
+                throw new IllegalStateException("detail deletion failed");
+            }
+            super.deleteDetailData(id);
+            if (failAfterDelete && id == 1L) {
+                throw new IllegalStateException("failure after detail deletion");
+            }
         }
     }
 
@@ -163,6 +189,128 @@ class LargeDataStorageTest {
         assertNull(storage.getById(1L));
         assertTrue(storage.getDataList().isEmpty());
         assertEquals("", FileUtil.readUtf8String(indexFile()));
+    }
+
+    private void assertOriginalRecord(TestStorage storage) {
+        assertEquals(List.of("1"), FileUtil.readLines(indexFile(), "UTF-8"));
+        assertTrue(detailFile(1L).isFile());
+        assertFalse(detailFile(2L).exists());
+        for (TestStorage view : List.of(storage, new TestStorage(name, 1, baseDir))) {
+            assertEquals(1, view.getDataList().size());
+            assertEquals("before", view.getById(1L).getValue());
+        }
+    }
+
+    @Test
+    void failedSaveAtLimitDoesNotEvictTheOnlyRecord() {
+        FailingDetailStorage storage = new FailingDetailStorage(name, 1, baseDir);
+        storage.save(item("before", 1L));
+        storage.failWrites = true;
+
+        assertThrows(RuntimeException.class, () -> storage.save(item("new", 2L)));
+        assertOriginalRecord(storage);
+    }
+
+    @Test
+    void savingAnExistingIdAtLimitDoesNotEvictOrRewriteTheIndex() {
+        FailingDetailStorage storage = new FailingDetailStorage(name, 2, baseDir);
+        storage.save(item("first", 1L));
+        storage.save(item("second", 2L));
+        storage.failIndex = true;
+
+        storage.save(item("replaced", 2L));
+
+        assertEquals(List.of("1", "2"), FileUtil.readLines(indexFile(), "UTF-8"));
+        TestStorage reopened = new TestStorage(name, 2, baseDir);
+        assertEquals("first", reopened.getById(1L).getValue());
+        assertEquals("replaced", reopened.getById(2L).getValue());
+    }
+
+    @Test
+    void failedUpdateDoesNotMutateThePublishedObject() {
+        FailingDetailStorage storage = new FailingDetailStorage(name, 1, baseDir);
+        storage.save(item("before", 1L));
+        Item original = storage.getById(1L);
+        storage.failWrites = true;
+
+        assertThrows(RuntimeException.class, () -> storage.update(item("after", 1L)));
+        assertEquals("before", original.getValue());
+        assertOriginalRecord(storage);
+    }
+
+    @Test
+    void indexFailureOnInsertOrEvictionRemovesOnlyTheUnpublishedDetail() {
+        for (int limit : List.of(0, 1)) {
+            FailingDetailStorage storage = new FailingDetailStorage(name, limit, baseDir);
+            storage.save(item("before", 1L));
+            storage.failIndex = true;
+
+            assertThrows(RuntimeException.class, () -> storage.save(item("new", 2L)));
+            assertOriginalRecord(storage);
+        }
+    }
+
+    @Test
+    void failedDeleteIndexWriteRetainsTheDetailAndPropagates() {
+        FailingDetailStorage storage = new FailingDetailStorage(name, 1, baseDir);
+        storage.save(item("before", 1L));
+        storage.failIndex = true;
+
+        assertThrows(RuntimeException.class, () -> storage.delete(1L));
+        assertOriginalRecord(storage);
+    }
+
+    @Test
+    void failedDetailDeletionRollsBackBothDeleteAndEviction() {
+        FailingDetailStorage storage = new FailingDetailStorage(name, 1, baseDir);
+        storage.save(item("before", 1L));
+        storage.failDelete = 1L;
+
+        assertThrows(RuntimeException.class, () -> storage.delete(1L));
+        assertOriginalRecord(storage);
+        assertThrows(RuntimeException.class, () -> storage.save(item("new", 2L)));
+        assertOriginalRecord(storage);
+    }
+
+    @Test
+    void failuresAfterIndexReplacementOrDetailDeletionRestoreTheOldRecord() {
+        FailingDetailStorage storage = new FailingDetailStorage(name, 1, baseDir);
+        storage.save(item("before", 1L));
+        storage.failAfterIndex = true;
+        assertThrows(RuntimeException.class, () -> storage.save(item("new", 2L)));
+        assertOriginalRecord(storage);
+
+        storage.failAfterIndex = false;
+        storage.failAfterDelete = true;
+        assertThrows(RuntimeException.class, () -> storage.delete(1L));
+        assertOriginalRecord(storage);
+    }
+
+    @Test
+    void failedUpdateWithTheSameMutableReferenceRestoresPersistedValues() {
+        FailingDetailStorage storage = new FailingDetailStorage(name, 1, baseDir);
+        storage.save(item("before", 1L));
+        Item shared = storage.getById(1L);
+        shared.setValue("edited");
+        storage.failWrites = true;
+
+        assertThrows(RuntimeException.class, () -> storage.update(shared));
+        assertOriginalRecord(storage);
+    }
+
+    @Test
+    void cleanupFailureDoesNotHideIndexFailure() {
+        FailingDetailStorage storage = new FailingDetailStorage(name, 1, baseDir);
+        storage.save(item("before", 1L));
+        storage.failIndex = true;
+        storage.failDelete = 2L;
+
+        RuntimeException failure = assertThrows(RuntimeException.class, () -> storage.save(item("new", 2L)));
+        assertEquals("index write failed", failure.getMessage());
+        assertEquals("index write failed", failure.getSuppressed()[0].getMessage());
+        assertEquals("detail deletion failed", failure.getSuppressed()[1].getMessage());
+        assertEquals("before", new TestStorage(name, 1, baseDir).getById(1L).getValue());
+        assertNull(storage.getById(2L));
     }
 
     @Test
