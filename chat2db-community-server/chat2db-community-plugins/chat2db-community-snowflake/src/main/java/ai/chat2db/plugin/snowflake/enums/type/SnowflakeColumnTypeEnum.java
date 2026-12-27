@@ -116,24 +116,62 @@ public enum SnowflakeColumnTypeEnum implements IColumnBuilder {
         return script.toString();
     }
 
+    public static SnowflakeColumnTypeEnum requireByType(String columnType) {
+        SnowflakeColumnTypeEnum typeEnum = getByType(columnType);
+        if (typeEnum == null) {
+            throw new IllegalArgumentException("Unsupported Snowflake column type: " + columnType);
+        }
+        return typeEnum;
+    }
+
     @Override
     public String buildModifyColumn(TableColumn tableColumn) {
+        return buildAlterColumn(tableColumn);
+    }
+
+    public static String buildAlterColumn(TableColumn tableColumn) {
+        // A rename only uses identifiers. JDBC type names such as TIMESTAMP_NTZ need no formatting.
+        if (EditStatusEnum.MODIFY.name().equals(tableColumn.getEditStatus())) {
+            String oldName = tableColumn.getOldName();
+            if (StringUtils.isBlank(oldName) && tableColumn.getOldColumn() != null) {
+                oldName = tableColumn.getOldColumn().getName();
+            }
+            // Quoted Snowflake identifiers preserve case, including a case-only rename.
+            if (StringUtils.isNotBlank(oldName) && !oldName.equals(tableColumn.getName())) {
+                if (hasDefinitionChanges(tableColumn.getOldColumn(), tableColumn)) {
+                    throw new IllegalArgumentException("Rename the Snowflake column separately from definition changes");
+                }
+                return StringUtils.join("RENAME COLUMN ",
+                        SnowflakeIdentifierProcessor.INSTANCE.quoteIdentifierAlways(oldName),
+                        " TO ", SnowflakeIdentifierProcessor.INSTANCE.quoteIdentifierAlways(tableColumn.getName()));
+            }
+        }
+        SnowflakeColumnTypeEnum type = requireByType(tableColumn.getColumnType());
         if (EditStatusEnum.DELETE.name().equals(tableColumn.getEditStatus())) {
             return StringUtils.join(SQL_DROP_COLUMN, SnowflakeIdentifierProcessor.INSTANCE.quoteIdentifierAlways(tableColumn.getName()));
         }
         if (EditStatusEnum.ADD.name().equals(tableColumn.getEditStatus())) {
-            return StringUtils.join("ADD COLUMN ", buildCreateColumnSql(tableColumn));
+            return StringUtils.join("ADD COLUMN ", type.buildCreateColumnSql(tableColumn));
         }
         if (EditStatusEnum.MODIFY.name().equals(tableColumn.getEditStatus())) {
-            if (!StringUtils.equalsIgnoreCase(tableColumn.getOldName(), tableColumn.getName())) {
-                return StringUtils.join("RENAME COLUMN ",
-                        SnowflakeIdentifierProcessor.INSTANCE.quoteIdentifierAlways(tableColumn.getOldName()),
-                        " TO ", SnowflakeIdentifierProcessor.INSTANCE.quoteIdentifierAlways(tableColumn.getName()));
-            } else {
-                return StringUtils.join("MODIFY COLUMN ", buildCreateColumnSql(tableColumn));
+            if (tableColumn.getOldColumn() == null) {
+                throw new IllegalArgumentException("Original column metadata is required for Snowflake column edits");
             }
+            return StringUtils.join("MODIFY COLUMN ", type.buildCreateColumnSql(tableColumn));
         }
         return "";
+    }
+
+    private static boolean hasDefinitionChanges(TableColumn original, TableColumn edited) {
+        return original != null && (!StringUtils.equalsIgnoreCase(original.getColumnType(), edited.getColumnType())
+                || !Objects.equals(original.getColumnSize(), edited.getColumnSize())
+                || !Objects.equals(original.getDecimalDigits(), edited.getDecimalDigits())
+                || Boolean.TRUE.equals(original.getPrimaryKey()) != Boolean.TRUE.equals(edited.getPrimaryKey())
+                || !Objects.equals(original.getNullable(), edited.getNullable())
+                || !Objects.equals(original.getDefaultValue(), edited.getDefaultValue())
+                || !Objects.equals(original.getAutoIncrement(), edited.getAutoIncrement())
+                || !Objects.equals(original.getCollationName(), edited.getCollationName())
+                || !Objects.equals(original.getComment(), edited.getComment()));
     }
 
     private String buildDataType(TableColumn column, SnowflakeColumnTypeEnum type) {

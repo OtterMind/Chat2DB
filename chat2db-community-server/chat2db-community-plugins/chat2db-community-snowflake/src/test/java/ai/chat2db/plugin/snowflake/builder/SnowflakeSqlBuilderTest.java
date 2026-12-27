@@ -8,6 +8,7 @@ import ai.chat2db.community.domain.api.model.metadata.TableIndex;
 import org.junit.jupiter.api.Test;
 
 import java.util.Collections;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -90,6 +91,103 @@ class SnowflakeSqlBuilderTest {
         String sql = builder.buildAlterTable(oldTable, newTable);
 
         assertEquals("ALTER TABLE \"users\"\n\tRENAME COLUMN \"Old\"\"Name\" TO \"New\"\"Name\";", sql);
+    }
+
+    @Test
+    void preservesCaseOnlyColumnRenamesIncludingEmbeddedQuotes() {
+        Table oldTable = tableWithColumn("VARCHAR");
+        Table newTable = tableWithColumn("VARCHAR");
+        TableColumn original = oldTable.getColumnList().get(0);
+        original.setName("Order\"Id");
+        TableColumn renamed = newTable.getColumnList().get(0);
+        renamed.setOldName(original.getName());
+        renamed.setOldColumn(original);
+        renamed.setName("order\"ID");
+        renamed.setEditStatus(EditStatusEnum.MODIFY.name());
+
+        assertEquals("ALTER TABLE \"users\"\n\tRENAME COLUMN \"Order\"\"Id\" TO \"order\"\"ID\";",
+                builder.buildAlterTable(oldTable, newTable));
+    }
+
+    @Test
+    void keepsAPropertyEditWhenOldNameIsOmitted() {
+        Table oldTable = tableWithColumn("VARCHAR");
+        Table newTable = tableWithColumn("VARCHAR");
+        TableColumn original = oldTable.getColumnList().get(0);
+        original.setNullable(0);
+        TableColumn edited = newTable.getColumnList().get(0);
+        edited.setOldColumn(original);
+        edited.setNullable(1);
+        edited.setEditStatus(EditStatusEnum.MODIFY.name());
+
+        String sql = builder.buildAlterTable(oldTable, newTable);
+        assertTrue(sql.contains("MODIFY COLUMN \"name\""), sql);
+        assertTrue(sql.contains("DROP NOT NULL"), sql);
+        assertFalse(sql.contains("RENAME COLUMN"), sql);
+    }
+
+    @Test
+    void separatesAColumnRenameFromOtherAlterActions() {
+        Table oldTable = tableWithColumn("VARCHAR");
+        Table newTable = tableWithColumn("VARCHAR");
+        TableColumn renamed = newTable.getColumnList().get(0);
+        renamed.setOldName("name");
+        renamed.setName("Name");
+        renamed.setOldColumn(oldTable.getColumnList().get(0));
+        renamed.setEditStatus(EditStatusEnum.MODIFY.name());
+        TableColumn dropped = new TableColumn();
+        dropped.setColumnType("INT");
+        dropped.setName("old");
+        dropped.setEditStatus(EditStatusEnum.DELETE.name());
+        newTable.setColumnList(List.of(renamed, dropped));
+
+        assertEquals("ALTER TABLE \"users\"\n\tRENAME COLUMN \"name\" TO \"Name\";\n"
+                        + "ALTER TABLE \"users\"\n\tDROP COLUMN \"old\";",
+                builder.buildAlterTable(oldTable, newTable));
+    }
+
+    @Test
+    void rejectsARenameThatWouldSilentlyDiscardAPropertyChange() {
+        Table oldTable = tableWithColumn("VARCHAR");
+        Table newTable = tableWithColumn("VARCHAR");
+        TableColumn original = oldTable.getColumnList().get(0);
+        original.setNullable(0);
+        TableColumn renamed = newTable.getColumnList().get(0);
+        renamed.setOldColumn(original);
+        renamed.setOldName(original.getName());
+        renamed.setName("Name");
+        renamed.setEditStatus(EditStatusEnum.MODIFY.name());
+        renamed.setNullable(1);
+
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> builder.buildAlterTable(oldTable, newTable));
+        assertTrue(error.getMessage().contains("separately"));
+    }
+
+    @Test
+    void renameDoesNotRequireFormattingTheJdbcColumnType() {
+        Table before = tableWithColumn("TIMESTAMP_NTZ");
+        Table after = tableWithColumn("TIMESTAMP_NTZ");
+        TableColumn edited = after.getColumnList().get(0);
+        edited.setOldColumn(before.getColumnList().get(0));
+        edited.setName("Name");
+        edited.setEditStatus(EditStatusEnum.MODIFY.name());
+
+        assertEquals("ALTER TABLE \"users\"\n\tRENAME COLUMN \"name\" TO \"Name\";",
+                builder.buildAlterTable(before, after));
+    }
+
+    @Test
+    void rejectsAConcurrentPrimaryKeyChangeEvenWhenNullableIsUnchanged() {
+        Table before = tableWithColumn("INT");
+        Table after = tableWithColumn("INT");
+        TableColumn edited = after.getColumnList().get(0);
+        edited.setOldColumn(before.getColumnList().get(0));
+        edited.setName("Name");
+        edited.setPrimaryKey(true);
+        edited.setEditStatus(EditStatusEnum.MODIFY.name());
+
+        assertThrows(IllegalArgumentException.class, () -> builder.buildAlterTable(before, after));
     }
 
     private Table tableWithColumn(String columnType) {
