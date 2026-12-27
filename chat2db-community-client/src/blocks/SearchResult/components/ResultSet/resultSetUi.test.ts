@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { getHeaderMetadataRows } from '../ResultSetTable/headerMetadata';
+import { formatColumnLocateLabel, getHeaderMetadataRows } from '../ResultSetTable/headerMetadata';
 import { getResultColumnTitle } from '../ResultSetTable/utils/columnTitle';
 import { createResultHeaderCustomRender } from '../ResultSetTable/headerRender';
 import { retainPinnedResults } from '../../resultTabPinning';
@@ -227,6 +227,12 @@ test('result search matches custom-rendered field names and regular cell values'
   assert.equal(matchResultSearchValue('primary', '', { col: 1, row: 0, table }), true);
   assert.equal(matchResultSearchValue('missing', '', { col: 1, row: 0, table }), false);
   assert.equal(matchResultSearchValue('customer', 'customer-001', { col: 1, row: 1, table }), true);
+});
+
+test('locate labels preserve SQL aliases containing replacement and plural tokens', () => {
+  const alias = 'cost$$ $& {a|b}';
+  assert.equal(formatColumnLocateLabel('Apply and locate {1}', alias), `Apply and locate ${alias}`);
+  assert.equal(formatColumnLocateLabel('应用、显示并定位到 {1} 列', alias), `应用、显示并定位到 ${alias} 列`);
 });
 
 test('manage columns can reveal and locate a hidden field without losing other draft changes', () => {

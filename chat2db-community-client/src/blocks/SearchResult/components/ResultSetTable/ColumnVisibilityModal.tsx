@@ -3,7 +3,7 @@ import { Checkbox, Input, Modal, Tooltip } from 'antd';
 import { CircleHelp, LocateFixed, Search } from 'lucide-react';
 import i18n from '@/i18n';
 import type { ITableHeaderItem } from '@/typings/database';
-import { formatFieldType } from './headerMetadata';
+import { formatColumnLocateLabel, formatFieldType } from './headerMetadata';
 import { updateHiddenResultColumnFields } from './columnState';
 import { useStyles } from './style';
 
@@ -36,6 +36,8 @@ const ColumnVisibilityModal = ({ open, columns, hiddenFields, onCancel, onConfir
   }, [hiddenFields, open]);
 
   const visibleCount = fields.length - draftHiddenFields.size;
+  const locateTemplate = i18n('common.button.locateColumn');
+  const revealTemplate = i18n('common.button.showAndLocateColumn');
   const normalizedSearchValue = searchValue.trim().toLocaleLowerCase();
   const filteredColumns = useMemo(() => {
     if (!normalizedSearchValue) {
@@ -89,7 +91,7 @@ const ColumnVisibilityModal = ({ open, columns, hiddenFields, onCancel, onConfir
         {filteredColumns.map(({ field, header }) => {
           const checked = !draftHiddenFields.has(field);
           const name = header.name?.trim() || '--';
-          const locateLabel = i18n(checked ? 'common.button.locateColumn' : 'common.button.showAndLocateColumn', name);
+          const locateLabel = formatColumnLocateLabel(checked ? locateTemplate : revealTemplate, name);
           return (
             <div key={field} className={styles.columnVisibilityItem}>
               <Checkbox
