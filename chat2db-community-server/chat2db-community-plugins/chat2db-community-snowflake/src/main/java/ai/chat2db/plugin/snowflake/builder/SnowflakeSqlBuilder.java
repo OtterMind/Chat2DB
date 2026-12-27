@@ -16,6 +16,7 @@ import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.StringUtils;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
@@ -113,7 +114,7 @@ public class SnowflakeSqlBuilder extends DefaultSqlBuilder {
             if (StringUtils.isBlank(column.getName()) || StringUtils.isBlank(column.getColumnType())) {
                 continue;
             }
-            SnowflakeColumnTypeEnum typeEnum = requireColumnType(column.getColumnType());
+            SnowflakeColumnTypeEnum typeEnum = SnowflakeColumnTypeEnum.requireByType(column.getColumnType());
             script.append(SQLConstants.TAB).append(typeEnum.buildCreateColumnSql(column)).append(SQLConstants.COMMA_LINE_SEPARATOR);
         }
         for (TableIndex tableIndex : table.getIndexList()) {
@@ -158,47 +159,33 @@ public class SnowflakeSqlBuilder extends DefaultSqlBuilder {
 
     @Override
     public String buildAlterTable(Table oldTable, Table newTable) {
-        StringBuilder script = new StringBuilder();
-        script.append(SQL_ALTER_TABLE);
-        script.append(SnowflakeIdentifierProcessor.INSTANCE.quoteIdentifierAlways(oldTable.getName())).append(SQLConstants.LINE_SEPARATOR);
-        boolean isChangeTableName = false;
-        if (!StringUtils.equalsIgnoreCase(oldTable.getName(), newTable.getName())) {
-            script.append(SQL_RENAME).append(SnowflakeIdentifierProcessor.INSTANCE.quoteIdentifierAlways(newTable.getName())).append(SQLConstants.SEMICOLON_LINE_SEPARATOR);
-            isChangeTableName = true;
-        }
-        if (!StringUtils.equalsIgnoreCase(oldTable.getComment(), newTable.getComment())) {
-            if (isChangeTableName) {
-                script.append(SQL_ALTER_TABLE);
-                script.append(SnowflakeIdentifierProcessor.INSTANCE.quoteIdentifierAlways(newTable.getName())).append(SQLConstants.LINE_SEPARATOR);
-                script.append(SQLConstants.TAB).append(SQL_SET_COMMENT).append(SQLConstants.SINGLE_QUOTE).append(SnowflakeIdentifierProcessor.INSTANCE.escapeString(newTable.getComment())).append(SQLConstants.SINGLE_QUOTE).append(SQLConstants.COMMA_LINE_SEPARATOR);
-            } else {
-                script.append(SQLConstants.TAB).append(SQL_SET_COMMENT).append(SQLConstants.SINGLE_QUOTE).append(SnowflakeIdentifierProcessor.INSTANCE.escapeString(newTable.getComment())).append(SQLConstants.SINGLE_QUOTE).append(SQLConstants.COMMA_LINE_SEPARATOR);
-            }
+        // Snowflake requires a separate ALTER TABLE statement for each RENAME COLUMN.
+        List<String> statements = new ArrayList<>();
+        String tableName = quoteIdentifier(oldTable.getName());
+        String alter = SQL_ALTER_TABLE + tableName + SQLConstants.LINE_SEPARATOR + SQLConstants.TAB;
+        if (!Objects.equals(oldTable.getComment(), newTable.getComment())) {
+            statements.add(alter + SQL_SET_COMMENT + SQLConstants.SINGLE_QUOTE
+                    + SnowflakeIdentifierProcessor.INSTANCE.escapeString(newTable.getComment()) + SQLConstants.SINGLE_QUOTE);
         }
         if (!Objects.equals(oldTable.getIncrementValue(), newTable.getIncrementValue())) {
-            script.append(SQLConstants.TAB).append(SQL_AUTO_INCREMENT_EQUAL).append(newTable.getIncrementValue()).append(SQLConstants.COMMA_LINE_SEPARATOR);
+            statements.add(alter + SQL_AUTO_INCREMENT_EQUAL + newTable.getIncrementValue());
         }
         for (TableColumn tableColumn : newTable.getColumnList()) {
-            if (StringUtils.isNotBlank(tableColumn.getEditStatus()) && StringUtils.isNotBlank(tableColumn.getColumnType()) && StringUtils.isNotBlank(tableColumn.getName())) {
-                SnowflakeColumnTypeEnum typeEnum = requireColumnType(tableColumn.getColumnType());
-                script.append(SQLConstants.TAB).append(typeEnum.buildModifyColumn(tableColumn)).append(SQLConstants.COMMA_LINE_SEPARATOR);
+            String action = SnowflakeColumnTypeEnum.buildAlterColumn(tableColumn);
+            if (StringUtils.isNotBlank(action)) {
+                statements.add(alter + action);
             }
         }
-
-        if (script.length() > 2) {
-            script = new StringBuilder(script.substring(0, script.length() - 2));
-            script.append(SQLConstants.SEMICOLON);
+        if (!Objects.equals(oldTable.getName(), newTable.getName())) {
+            // A failed rename must never direct subsequent statements at an existing table.
+            if (!statements.isEmpty()) {
+                throw new IllegalArgumentException("Rename the Snowflake table separately from other changes");
+            }
+            statements.add(SQL_ALTER_TABLE + tableName + SQLConstants.LINE_SEPARATOR
+                    + SQL_RENAME + quoteIdentifier(newTable.getName()));
         }
-
-        return script.toString();
-    }
-
-    private SnowflakeColumnTypeEnum requireColumnType(String columnType) {
-        SnowflakeColumnTypeEnum typeEnum = SnowflakeColumnTypeEnum.getByType(columnType);
-        if (typeEnum == null) {
-            throw new IllegalArgumentException("Unsupported Snowflake column type: " + columnType);
-        }
-        return typeEnum;
+        return statements.isEmpty() ? SQLConstants.EMPTY
+                : String.join(SQLConstants.SEMICOLON_LINE_SEPARATOR, statements) + SQLConstants.SEMICOLON;
     }
 
     private SnowflakeIndexTypeEnum requireIndexType(String indexType) {

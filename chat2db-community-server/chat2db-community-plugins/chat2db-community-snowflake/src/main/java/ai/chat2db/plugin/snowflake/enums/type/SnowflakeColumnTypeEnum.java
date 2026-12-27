@@ -116,24 +116,76 @@ public enum SnowflakeColumnTypeEnum implements IColumnBuilder {
         return script.toString();
     }
 
+    public static SnowflakeColumnTypeEnum requireByType(String columnType) {
+        SnowflakeColumnTypeEnum typeEnum = getByType(columnType);
+        if (typeEnum == null) {
+            throw new IllegalArgumentException("Unsupported Snowflake column type: " + columnType);
+        }
+        return typeEnum;
+    }
+
     @Override
     public String buildModifyColumn(TableColumn tableColumn) {
+        return buildAlterColumn(tableColumn);
+    }
+
+    public static String buildAlterColumn(TableColumn tableColumn) {
+        if (StringUtils.isBlank(tableColumn.getEditStatus())) {
+            return "";
+        }
+        TableColumn original = tableColumn.getOldColumn();
+        String oldName = original == null ? tableColumn.getOldName() : original.getName();
         if (EditStatusEnum.DELETE.name().equals(tableColumn.getEditStatus())) {
-            return StringUtils.join(SQL_DROP_COLUMN, SnowflakeIdentifierProcessor.INSTANCE.quoteIdentifierAlways(tableColumn.getName()));
+            // A discarded draft rename can match another column. Only use the current name
+            // when the caller supplied no original identifier. Quoted spaces are significant.
+            String target = original == null && oldName == null ? tableColumn.getName() : oldName;
+            if (StringUtils.isEmpty(target)) {
+                throw new IllegalArgumentException("Missing original Snowflake column name");
+            }
+            return SQL_DROP_COLUMN + SnowflakeIdentifierProcessor.INSTANCE.quoteIdentifierAlways(target);
         }
-        if (EditStatusEnum.ADD.name().equals(tableColumn.getEditStatus())) {
-            return StringUtils.join("ADD COLUMN ", buildCreateColumnSql(tableColumn));
+        if (StringUtils.isBlank(tableColumn.getName()) || StringUtils.isBlank(tableColumn.getColumnType())) {
+            return "";
         }
+        // A rename only uses identifiers. JDBC type names such as TIMESTAMP_NTZ need no formatting.
         if (EditStatusEnum.MODIFY.name().equals(tableColumn.getEditStatus())) {
-            if (!StringUtils.equalsIgnoreCase(tableColumn.getOldName(), tableColumn.getName())) {
+            // Quoted Snowflake identifiers preserve case, including a case-only rename.
+            if (StringUtils.isEmpty(oldName) || (original == null && StringUtils.isBlank(oldName))) {
+                throw new IllegalArgumentException("Original column metadata is required for Snowflake column edits");
+            }
+            if (!oldName.equals(tableColumn.getName())) {
+                if (hasDefinitionChanges(original, tableColumn)) {
+                    throw new IllegalArgumentException("Rename the Snowflake column separately from definition changes");
+                }
                 return StringUtils.join("RENAME COLUMN ",
-                        SnowflakeIdentifierProcessor.INSTANCE.quoteIdentifierAlways(tableColumn.getOldName()),
+                        SnowflakeIdentifierProcessor.INSTANCE.quoteIdentifierAlways(oldName),
                         " TO ", SnowflakeIdentifierProcessor.INSTANCE.quoteIdentifierAlways(tableColumn.getName()));
-            } else {
-                return StringUtils.join("MODIFY COLUMN ", buildCreateColumnSql(tableColumn));
             }
         }
+        SnowflakeColumnTypeEnum type = requireByType(tableColumn.getColumnType());
+        if (EditStatusEnum.ADD.name().equals(tableColumn.getEditStatus())) {
+            return StringUtils.join("ADD COLUMN ", type.buildCreateColumnSql(tableColumn));
+        }
+        if (EditStatusEnum.MODIFY.name().equals(tableColumn.getEditStatus())) {
+            if (tableColumn.getOldColumn() == null) {
+                throw new IllegalArgumentException("Original column metadata is required for Snowflake column edits");
+            }
+            return StringUtils.join("MODIFY COLUMN ", type.buildCreateColumnSql(tableColumn));
+        }
         return "";
+    }
+
+    private static boolean hasDefinitionChanges(TableColumn original, TableColumn edited) {
+        return original != null && (!StringUtils.equalsIgnoreCase(original.getColumnType(), edited.getColumnType())
+                || !Objects.equals(original.getColumnSize(), edited.getColumnSize())
+                || !Objects.equals(original.getDecimalDigits(), edited.getDecimalDigits())
+                || Boolean.TRUE.equals(original.getPrimaryKey()) != Boolean.TRUE.equals(edited.getPrimaryKey())
+                || !Objects.equals(original.getNullable(), edited.getNullable())
+                || !Objects.equals(original.getDefaultValue(), edited.getDefaultValue())
+                || !Objects.equals(original.getAutoIncrement(), edited.getAutoIncrement())
+                || !Objects.equals(original.getCharSetName(), edited.getCharSetName())
+                || !Objects.equals(original.getCollationName(), edited.getCollationName())
+                || !Objects.equals(original.getComment(), edited.getComment()));
     }
 
     private String buildDataType(TableColumn column, SnowflakeColumnTypeEnum type) {
